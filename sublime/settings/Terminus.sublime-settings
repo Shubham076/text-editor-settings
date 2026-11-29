@@ -1,5 +1,6 @@
 {
 	"theme": "adaptive",
+	"panel_tab_strip": true,
 }
 
 // add in bashrc

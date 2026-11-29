@@ -212,7 +212,6 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
                 panel_name = available_panel_name(window, DEFAULT_PANEL)
 
             if show_in_panel:
-                # an io panel: the strip under the terminal holds the tabs (`tabs.py`)
                 view = tabs.create_panel(window, panel_name)
             else:
                 view = window.new_file(syntax="Terminus View.sublime-syntax")
