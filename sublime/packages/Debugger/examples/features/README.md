@@ -38,7 +38,8 @@ In each, put a breakpoint on the line marked `<- breakpoint here` and start the 
 | envFile | `envFile` laid under `env` | Start. `APP_MODE = local` (the second file wins), `APP_SECRET = from the configuration` (`env` wins) |
 | Log file (console) | `"log": {"file": ...}` | Start, then open `logs/console.log`: stdout and stderr together, no colour codes |
 | Log file (terminal, append) | The same from a terminal, with `"append": true` | Start twice. `logs/terminal.log` has both runs, and the long line is one line |
-| Input prompts | `${input:id}` and `debugger_inputs` | Start. It asks for a text, then offers a list. The text is used twice and asked once. Start again: the text is asked for again, the list is not (`"ask": "once"`) until **Debugger: Ask Inputs Again** |
+| Environments | `${environment:NAME}` and `debugger_environments` | Start with no environment selected: it offers Local and Staging, and the choice shows on the bar. Then it asks "What to say", used twice and asked once. `--api` is the URL of the selected environment. Switch environment on the bar and start again: the URL follows, and the greeting is offered your last answer |
+| Environments (Staging only) | A value only one environment has, and a `pick` | With Staging: it offers `eu` and `US East`. With Local: the start stops with `REGION is not in environment "Local"` |
 | Restart in place (node) | The adapter's own restart | Start, then press restart. The console says `Restarted` and the program prints a new pid |
 | Ready task | A `pre_debug_task` that never ends | Break on the `print` of `tools/client.py` and start. The server gets a tab, debugging starts on `Listening on port 8765`, and the server is stopped when the session ends |
 | Ready task (long line) | A ready line wider than the terminal | Start. It is matched as the line it was, however many rows it was drawn on |

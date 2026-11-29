@@ -1,7 +1,8 @@
-"""Input prompts: prints the arguments the configuration was started with.
+"""Environments: prints the arguments the configuration was started with.
 
-Expected: starting asks "What to say" and then "Which environment?" as a list. The text is
-used twice in the arguments and asked once. Escape on either cancels the start.
+Expected: with no environment selected, starting offers the environments first. Then it asks
+"What to say": the text is used twice in the arguments and asked once, and `--api` is the URL of
+the selected environment. Escape on either question cancels the start.
 """
 
 import sys

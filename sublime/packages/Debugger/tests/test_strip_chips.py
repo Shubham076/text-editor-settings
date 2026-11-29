@@ -7,6 +7,10 @@ from unittest.mock import AsyncMock, Mock
 import test_live_ui as fixtures
 
 
+# the class of the selector: the one box that opens the list of configurations
+SELECTOR = 'cfg more selector'
+
+
 class StripChipsTests(unittest.TestCase):
 	"""The fixed strip: a chip for each running configuration, and only the controls that can be pressed"""
 
@@ -40,31 +44,38 @@ class StripChipsTests(unittest.TestCase):
 			css = head.split('class="', 1)[1].split('"', 1)[0]
 			if css.startswith('cfg') and css != 'cfg-cross':
 				css = css.replace('cfg-name', 'cfg')
-				chips.append((css, head.split('title="', 1)[1].split('"', 1)[0]))
+				# the selector says what pressing it does after what it is about
+				chips.append((css, head.split('title="', 1)[1].split('"', 1)[0].replace(' · select run configuration', '')))
 		return chips
 
 	def test_nothing_running_shows_the_selection_and_only_the_start_button(self):
 		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-api-gateway')
 		html = self.strip_html()
-		self.assertEqual(self.chips(html), [('cfg active', 'ps-api-gateway · Stopped'), ('cfg more', 'Select run configuration')])
+		# the selection is a tab, highlighted, and the selector after it is the chevron of the list
+		self.assertEqual(self.chips(html), [('cfg active', 'ps-api-gateway · Stopped'), (SELECTOR, 'ps-api-gateway · Stopped')])
+		self.assertEqual(html.count('from the bar'), 1)
 		# nothing running: one button runs it, one debugs it, in that order
 		self.assertLess(html.index('title="Run without the debugger"'), html.index('title="Debug"'))
 		for title in ('Step over', 'Step into', 'Step out', 'Restart', 'Stop'):
 			self.assertNotIn('title="{}'.format(title), html)
-		# the status badge is gone: the chip carries the status
+		# the status badge is gone: the tab carries the status
 		self.assertNotIn('class="state', html)
 		self.assertNotIn('class="picker"', html)
 
-	def test_every_running_configuration_is_a_chip_in_project_order_and_stopped_ones_are_not(self):
+	def test_the_selection_and_every_running_configuration_are_tabs_and_the_rest_are_not(self):
 		self.configure(['ps-api-gateway', 'ps-backend', 'ps-agentic', 'ps-scheduler'], 'ps-agentic',
 			running=('ps-agentic', 'ps-api-gateway'), paused=('ps-backend',))
 		html = self.strip_html()
+		# found together, the selection is first and the others as the project lists them
 		self.assertEqual(self.chips(html), [
-			('cfg', 'ps-api-gateway · Running'), ('cfg', 'ps-backend · Paused'), ('cfg active', 'ps-agentic · Running'),
-			('cfg more', 'Select run configuration')])
-		# the selected chip keeps its whole name, the others lose the words they share
-		for text in ('>ps-agentic</a>', '>api-gateway</a>', '>backend</a>'):
+			('cfg active', 'ps-agentic · Running'), ('cfg', 'ps-api-gateway · Running'), ('cfg', 'ps-backend · Paused'),
+			(SELECTOR, 'ps-agentic · Running')])
+		# the tabs lose the words they share, and the selector is the chevron alone: its name is the
+		# highlighted tab
+		for text in ('>api-gateway</a>', '>backend</a>', '>agentic</a>'):
 			self.assertIn(text, html)
+		selector = html.split('class="{}"'.format(SELECTOR), 1)[1].split('</a>', 1)[0]
+		self.assertNotIn('agentic', selector.split('>', 1)[1])
 		self.assertNotIn('ps-scheduler', html)
 		# running: pause, restart and stop, no stepping
 		for title in ('Pause', 'Restart', 'Stop'):
@@ -99,7 +110,7 @@ class StripChipsTests(unittest.TestCase):
 		positions = [html.index('title="{}"'.format(title)) for title in titles]
 		self.assertEqual(positions, sorted(positions))
 
-	def test_a_chip_selects_its_configuration_and_the_selected_chip_opens_the_list(self):
+	def test_a_tab_selects_its_configuration_and_only_the_selector_opens_the_list(self):
 		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-backend', running=('ps-api-gateway', 'ps-backend'))
 		html = self.strip_html()
 		picker = self.ui.toolbar.picker
@@ -112,33 +123,37 @@ class StripChipsTests(unittest.TestCase):
 		self.ui.handlers[keys['ps-api-gateway · Running']]()
 		picker.select.assert_called_once_with('ps-api-gateway')
 		picker.show.assert_not_called()
-		self.ui.handlers[keys['ps-backend · Running']]()
-		self.ui.handlers[keys['Select run configuration']]()
-		self.assertEqual(picker.show.call_count, 2)
+		self.ui.handlers[keys['ps-backend · Running · select run configuration']]()
+		picker.show.assert_called_once_with()
 
-	def test_chips_that_do_not_fit_are_counted_on_the_list_button_and_the_selection_stays(self):
+	def test_tabs_that_do_not_fit_are_counted_before_the_selector_and_the_selected_tab_stays(self):
 		names = ['ps-service-number-{}'.format(index) for index in range(8)]
 		self.configure(names, names[7], running=names)
 		html = self.strip_html(width=700)
 		chips = self.chips(html)
-		self.assertIn(('cfg active', names[7] + ' · Running'), chips)
-		self.assertLess(len(chips), 9)
-		hidden = 9 - len(chips)
+		self.assertEqual(chips[-1], (SELECTOR, names[7] + ' · Running'))
+		self.assertEqual(chips[-2][0], 'cfg count')
+		tabs = chips[:-2]
+		hidden = 8 - len(tabs)
+		self.assertGreater(hidden, 0)
 		self.assertIn('>+{}<'.format(hidden), html)
 		self.assertNotIn('strip continued', html)
-		# the first chips are the ones kept, in order
-		self.assertEqual([title for _, title in chips[:-2]], [name + ' · Running' for name in names[:len(chips) - 2]])
+		# the selected tab is kept, and before it the first ones in order
+		self.assertEqual(tabs[-1], ('cfg active', names[7] + ' · Running'))
+		self.assertEqual([title for _, title in tabs[:-1]], [name + ' · Running' for name in names[:len(tabs) - 1]])
 
-	def test_a_selected_compound_is_a_chip_and_other_compounds_are_not(self):
-		items = self.configure(['api', 'web'], 'api', running=('api', 'web'))
+	def test_a_compound_is_named_by_the_selector_and_has_no_tab(self):
+		self.configure(['api', 'web'], 'api', running=('api', 'web'))
 		compound = self.dap.ConfigurationCompound()
 		compound.name, compound.id_ish, compound.configurations = 'everything', 'everything', ['api', 'web']
 		self.backend.project.compounds = [compound]
-		self.assertEqual([title for _, title in self.chips(self.strip_html())],
-			['api · Running', 'web · Running', 'Select run configuration'])
+		self.assertEqual(self.chips(self.strip_html()),
+			[('cfg active', 'api · Running'), ('cfg', 'web · Running'), (SELECTOR, 'api · Running')])
 		self.backend.project.configuration_or_compound = compound
 		self.backend.project.name = 'everything'
-		self.assertEqual([title for _, title in self.chips(self.strip_html())][0], 'everything · Running')
+		# what it started are the tabs, none of them the selection
+		self.assertEqual(self.chips(self.strip_html()),
+			[('cfg', 'api · Running'), ('cfg', 'web · Running'), (SELECTOR, 'everything · Running')])
 
 	def test_status_dots_take_their_colour_from_the_stylesheet(self):
 		self.configure(['a', 'b', 'c'], 'c', running=('a',), paused=('b',))
@@ -170,39 +185,41 @@ class StripChipsTests(unittest.TestCase):
 			self.backend.sessions.remove(session)
 		self.backend.stop = AsyncMock(side_effect=stop)
 
-	def test_every_chip_has_its_cross_inside_it_the_selected_one_too(self):
-		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-backend', running=('ps-api-gateway',))
+	def test_every_tab_has_its_cross_inside_it_and_the_selector_has_none(self):
+		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-backend', running=('ps-api-gateway', 'ps-backend'))
 		html = self.strip_html()
 		self.assertEqual(html.count('from the bar'), 2)
-		# the name and its cross are two links inside the one box of the chip
-		for name, css in (('ps-api-gateway', 'cfg'), ('ps-backend', 'cfg active')):
-			chip = html.split('<span class="{}">'.format(css.replace('cfg', 'cfg boxed')), 1)[1].split('"></span></span>', 1)[0]
+		# the name and its cross are two links inside the one box of the tab
+		for name, css in (('ps-api-gateway', 'cfg boxed'), ('ps-backend', 'cfg boxed active')):
+			chip = html.split('<span class="{}">'.format(css), 1)[1].split('"></span></span>', 1)[0]
 			self.assertIn('title="{} · '.format(name), chip)
 			self.assertIn('title="Remove {} from the bar"'.format(name), chip)
+		# the selector is one box that opens the list, as the environment chip is
+		selector = html.split('class="{}"'.format(SELECTOR), 1)[1].split('</a>', 1)[0]
+		self.assertIn('title="ps-backend · Running · select run configuration"', selector)
+		self.assertNotIn('from the bar', selector)
 
-	def test_one_that_stops_keeps_its_chip_until_its_cross_is_pressed(self):
+	def test_one_that_stops_keeps_its_tab_until_its_cross_is_pressed(self):
 		names = ['ps-api-gateway', 'ps-backend', 'ps-agentic']
 		self.configure(names, 'ps-agentic', running=('ps-api-gateway', 'ps-backend'))
 		self.strip_html()
 
-		# ps-backend is stopped: still a chip
+		# ps-backend is stopped: still a tab, where it was
 		self.configure(names, 'ps-agentic', running=('ps-api-gateway',))
 		html = self.strip_html()
-		self.assertEqual(self.chips(html), [
-			('cfg', 'ps-api-gateway · Running'), ('cfg', 'ps-backend · Stopped'), ('cfg active', 'ps-agentic · Stopped'),
-			('cfg more', 'Select run configuration')])
+		self.assertEqual(self.chips(html)[:-1], [
+			('cfg active', 'ps-agentic · Stopped'), ('cfg', 'ps-api-gateway · Running'), ('cfg', 'ps-backend · Stopped')])
 
 		# its cross takes it off without asking: nothing of it is running
 		self.sublime.ok_cancel_dialog = Mock(return_value=False)
 		self.press(html, 'Remove ps-backend from the bar')
 		self.sublime.ok_cancel_dialog.assert_not_called()
 		html = self.strip_html()
-		self.assertEqual(self.chips(html), [
-			('cfg', 'ps-api-gateway · Running'), ('cfg active', 'ps-agentic · Stopped'), ('cfg more', 'Select run configuration')])
+		self.assertEqual(self.chips(html)[:-1], [('cfg active', 'ps-agentic · Stopped'), ('cfg', 'ps-api-gateway · Running')])
 
-		# and running it again puts it back
+		# and running it again opens it again, after the others
 		self.configure(names, 'ps-agentic', running=('ps-api-gateway', 'ps-backend'))
-		self.assertIn(('cfg', 'ps-backend · Running'), self.chips(self.strip_html()))
+		self.assertEqual(self.chips(self.strip_html())[-2], ('cfg', 'ps-backend · Running'))
 
 	def test_the_cross_of_a_running_chip_asks_and_cancel_leaves_it_running(self):
 		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-backend', running=('ps-api-gateway', 'ps-backend'))
@@ -215,7 +232,7 @@ class StripChipsTests(unittest.TestCase):
 		self.backend.stop.assert_not_awaited()
 		self.assertIn(('cfg', 'ps-api-gateway · Running'), self.chips(self.strip_html()))
 
-	def test_the_cross_of_a_running_chip_stops_it_and_takes_it_off_once_confirmed(self):
+	def test_the_cross_of_a_running_tab_stops_it_and_takes_it_off_once_confirmed(self):
 		self.configure(['ps-api-gateway', 'ps-backend'], 'ps-backend', running=('ps-api-gateway', 'ps-backend'))
 		self.stoppable()
 		html = self.strip_html()
@@ -223,9 +240,19 @@ class StripChipsTests(unittest.TestCase):
 		self.press(html, 'Remove ps-api-gateway from the bar')
 		self.assertEqual(self.backend.stop.await_count, 1)
 		self.assertEqual([session.configuration.name for session in self.backend.sessions], ['ps-backend'])
-		self.assertEqual(self.chips(self.strip_html()), [('cfg active', 'ps-backend · Running'), ('cfg more', 'Select run configuration')])
+		self.assertEqual(self.chips(self.strip_html()), [('cfg active', 'ps-backend · Running'), (SELECTOR, 'ps-backend · Running')])
 
-	def test_removing_the_selected_chip_selects_the_next_one_or_nothing(self):
+	def test_removing_another_tab_leaves_the_selection_as_it_is(self):
+		names = ['ps-api-gateway', 'ps-backend', 'ps-agentic']
+		self.configure(names, 'ps-backend', running=('ps-api-gateway', 'ps-backend', 'ps-agentic'))
+		self.stoppable()
+		self.sublime.ok_cancel_dialog = Mock(return_value=True)
+		self.backend.project.load_configuration = Mock()
+		self.press(self.strip_html(), 'Remove ps-agentic from the bar')
+		self.backend.project.load_configuration.assert_not_called()
+		self.assertEqual(self.chips(self.strip_html())[:-1], [('cfg active', 'ps-backend · Running'), ('cfg', 'ps-api-gateway · Running')])
+
+	def test_removing_the_selected_tab_selects_the_next_one_or_nothing(self):
 		names = ['ps-api-gateway', 'ps-backend', 'ps-agentic']
 		items = self.configure(names, 'ps-backend', running=('ps-api-gateway', 'ps-backend', 'ps-agentic'))
 		self.stoppable()
@@ -240,17 +267,16 @@ class StripChipsTests(unittest.TestCase):
 			self.backend.project.name = name
 		self.backend.project.load_configuration = load_configuration
 
-		# the one after it
+		# opened as: ps-backend (the selection), ps-api-gateway, ps-agentic. The one after it
 		self.press(self.strip_html(), 'Remove ps-backend from the bar')
-		self.assertEqual(loaded, ['ps-agentic'])
-		# at the end of the row, the one before it
-		self.press(self.strip_html(), 'Remove ps-agentic from the bar')
-		self.assertEqual(loaded, ['ps-agentic', 'ps-api-gateway'])
-		# the last one: nothing selected, and the bar offers the list
+		self.assertEqual(loaded, ['ps-api-gateway'])
 		self.press(self.strip_html(), 'Remove ps-api-gateway from the bar')
-		self.assertEqual(loaded, ['ps-agentic', 'ps-api-gateway', ''])
+		self.assertEqual(loaded, ['ps-api-gateway', 'ps-agentic'])
+		# the last one: nothing selected, and the selector says so
+		self.press(self.strip_html(), 'Remove ps-agentic from the bar')
+		self.assertEqual(loaded, ['ps-api-gateway', 'ps-agentic', ''])
 		self.assertEqual(self.backend.sessions, [])
-		self.assertEqual(self.chips(self.strip_html()), [('cfg more', 'Select run configuration')])
+		self.assertEqual(self.chips(self.strip_html()), [(SELECTOR, 'Select run configuration')])
 
 	def test_picking_a_configuration_shows_it_on_the_tab_it_was_last_looked_at_on(self):
 		items = self.configure(['ps-api-gateway', 'ps-backend'], 'ps-api-gateway')
@@ -287,6 +313,114 @@ class StripChipsTests(unittest.TestCase):
 		self.assertEqual(self.ui.palette['bluish'], '#7fbbb3')
 		# what the icons are blended against stays the view's own
 		self.assertEqual(self.ui.palette['background'], '#fafafa')
+
+
+	def test_the_environment_is_beside_the_configuration_only_when_there_are_environments(self):
+		self.configure(['ps-api-gateway'], 'ps-api-gateway')
+		self.assertNotIn('Environment:', self.strip_html())
+
+		self.backend.project.environments = [types.SimpleNamespace(name='Local'), types.SimpleNamespace(name='Staging')]
+		self.backend.project.environment_name = None
+		html = self.strip_html()
+		self.assertIn('title="Environment: Environment · select"', html)
+
+		self.backend.project.environment_name = 'Staging'
+		html = self.strip_html()
+		self.assertIn('title="Environment: Staging · select"', html)
+		# at the right end: after the controls, before the tasks button
+		self.assertLess(html.index('title="Debug"'), html.index('title="Environment: Staging'))
+		self.assertLess(html.index('title="Environment: Staging'), html.index('title="Run a task'))
+		self.assertNotIn('strip continued', html)
+
+		# a selection that is no longer one of them is not shown as if it were
+		self.backend.project.environment_name = 'Removed'
+		self.assertIn('title="Environment: Environment · select"', self.strip_html())
+
+	def test_the_selector_is_always_last_and_always_there(self):
+		self.configure(['ps-api-gateway', 'ps-backend', 'ps-agentic'], 'ps-api-gateway', running=('ps-backend', 'ps-agentic'))
+		html = self.strip_html()
+		self.assertEqual(self.chips(html), [
+			('cfg active', 'ps-api-gateway · Stopped'), ('cfg', 'ps-backend · Running'), ('cfg', 'ps-agentic · Running'),
+			(SELECTOR, 'ps-api-gateway · Stopped')])
+		self.assertLess(html.index('class="{}"'.format(SELECTOR)), html.index('title="Run without the debugger"'))
+		# the tabs have a cross each and the selector has none
+		self.assertEqual(html.count('from the bar'), 3)
+
+		# with nothing selected it is still there, and says so
+		self.backend.project.configuration_or_compound = None
+		self.backend.project.name = ''
+		self.assertEqual(self.chips(self.strip_html())[-1], (SELECTOR, 'Select run configuration'))
+
+	def test_pressing_tabs_moves_the_highlight_and_no_tab_moves_comes_or_goes(self):
+		names = ['ps-api-gateway', 'ps-backend', 'ps-agentic']
+		items = self.configure(names, 'ps-agentic', running=('ps-api-gateway', 'ps-backend'))
+
+		def select(name):
+			self.backend.project.configuration_or_compound = next(item for item in items if item.name == name)
+			self.backend.project.name = name
+			return self.chips(self.strip_html())
+
+		before = self.chips(self.strip_html())
+		tabs = [title for _, title in before[:-1]]
+		self.assertEqual(tabs, ['ps-agentic · Stopped', 'ps-api-gateway · Running', 'ps-backend · Running'])
+
+		# back and forth: the same tabs in the same places every time, the one that never ran too
+		for name in ('ps-api-gateway', 'ps-backend', 'ps-api-gateway', 'ps-agentic', 'ps-backend'):
+			chips = select(name)
+			self.assertEqual([title for _, title in chips[:-1]], tabs)
+			self.assertEqual([title.split(' · ')[0] for css, title in chips[:-1] if css == 'cfg active'], [name])
+			self.assertEqual(chips[-1][0], SELECTOR)
+
+	def test_a_tab_is_opened_after_the_others_and_starting_it_does_not_move_it(self):
+		# the project lists the installer first; the typecheck is what was run first
+		names = ['Run installer', 'Pyright typecheck']
+		items = self.configure(names, 'Pyright typecheck', running=('Pyright typecheck',))
+		self.strip_html()
+		self.configure(names, 'Pyright typecheck')
+
+		def tabs():
+			return self.chips(self.strip_html())[:-1]
+
+		self.assertEqual(tabs(), [('cfg active', 'Pyright typecheck · Stopped')])
+
+		# picked from the list, not started: a tab of its own, after the one that is there
+		self.configure(names, 'Run installer')
+		self.assertEqual(tabs(), [('cfg', 'Pyright typecheck · Stopped'), ('cfg active', 'Run installer · Stopped')])
+
+		# started: where it was
+		self.configure(names, 'Run installer', running=('Run installer',))
+		self.assertEqual(tabs(), [('cfg', 'Pyright typecheck · Stopped'), ('cfg active', 'Run installer · Running')])
+
+		# and going back to the typecheck without ever starting it leaves its tab too
+		self.backend.strip_kept[:] = ['Pyright typecheck']
+		self.configure(names, 'Run installer')
+		self.assertEqual(tabs(), [('cfg', 'Pyright typecheck · Stopped'), ('cfg active', 'Run installer · Stopped')])
+		self.configure(names, 'Pyright typecheck')
+		self.assertEqual(tabs(), [('cfg active', 'Pyright typecheck · Stopped'), ('cfg', 'Run installer · Stopped')])
+
+	def test_the_selector_names_the_selection_only_when_no_tab_does(self):
+		names = ['ps-api-gateway', 'ps-backend']
+		self.configure(names, 'ps-backend', running=('ps-api-gateway', 'ps-backend'))
+
+		def selector(html):
+			return html.split('class="{}"'.format(SELECTOR), 1)[1].split('</a>', 1)[0]
+
+		# selected, so a tab: highlighted, and the selector does not say it again
+		html = self.strip_html()
+		self.assertNotIn('backend', selector(html).split('>', 1)[1])
+		self.assertIn('title="ps-backend · Running · select run configuration"', selector(html))
+
+		# a compound has no tab: the selector says its whole name
+		compound = self.dap.ConfigurationCompound()
+		compound.name, compound.id_ish, compound.configurations = 'everything', 'everything', names
+		self.backend.project.compounds = [compound]
+		self.backend.project.configuration_or_compound = compound
+		self.backend.project.name = 'everything'
+		self.assertIn('everything', selector(self.strip_html()).split('>', 1)[1])
+
+		# nothing selected
+		self.backend.project.configuration_or_compound = None
+		self.assertIn('Select&nbsp;configuration', selector(self.strip_html()))
 
 
 if __name__ == '__main__':

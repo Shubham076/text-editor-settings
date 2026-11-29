@@ -59,6 +59,13 @@
 						}
 					},
 					{
+						"caption": "Select Environment",
+						"command": "debugger",
+						"args": {
+							"action": "select_environment"
+						}
+					},
+					{
 						"caption": "Install Adapters",
 						"command": "debugger",
 						"args": {

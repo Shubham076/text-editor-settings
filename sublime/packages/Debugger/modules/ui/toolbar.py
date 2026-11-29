@@ -56,9 +56,10 @@ class Toolbar:
 		controls += ui.tool('stop', 'Stop', partial(self.transport, 'stop'), bool(session and session.is_stoppable), css='stop')
 		gear = self.tasks_tool() + ui.tool('settings', 'Debugger settings', self.settings)
 		breakpoints, breakpoints_width = self.breakpoints_control()
+		environment, environment_width = self.environment_control()
 		name = ui.backend.project.name or 'Select configuration'
 		return ui.toolbar_layout(name, status, self.picker.show, controls, gear, split=ui.body,
-			extra=breakpoints, extra_width=breakpoints_width, tools=6 + round(start_width / TOOL))
+			extra=environment + breakpoints, extra_width=environment_width + breakpoints_width, tools=6 + round(start_width / TOOL))
 
 	# -- the fixed strip -------------------------------------------------------------------
 
@@ -83,10 +84,12 @@ class Toolbar:
 		lead += ui.slot('', 0.4)
 		lead_width = TOOL + 0.4
 		controls, controls_width = self.strip_controls()
-		tail = self.tasks_tool()
+		# the environment at the far end with the tools: it is about every start, not one configuration
+		tail, environment_width = self.environment_control()
+		tail += self.tasks_tool()
 		tail += ui.tool('breakpoints', 'Show breakpoints', partial(self.select_tab, 'breakpoints'), primary=ui.state.tab == 'breakpoints')
 		tail += ui.tool('settings', 'Debugger settings', self.settings)
-		tail_width = 3 * TOOL + 0.6
+		tail_width = 3 * TOOL + 0.6 + environment_width
 		width = ui.total - 2 * PAD
 		cell = 'toolbar joined strip'
 		style = 'style="width:{}px;"'.format(ui.px(width))
@@ -100,6 +103,26 @@ class Toolbar:
 		gap = max(0, width - controls_width - tail_width)
 		return '<div class="{}" {}>{}{}</div><div class="{} continued" {}>{}{}{}</div>'.format(
 			cell, style, lead, chips, cell, style, controls, ui.slot('', gap), tail)
+
+	def environment_control(self):
+		"""The environment `${environment:NAME}` is looked up in, which opens the list of them, and its width in rem
+
+		Only with environments to choose from: a project without `debugger_environments` has
+		nothing to show. At the right end of the bar, before the tasks button.
+		"""
+		ui = self.ui
+		project = ui.backend.project
+		names = [environment.name for environment in getattr(project, 'environments', None) or []]
+		if not names:
+			return '', 0.0
+		selected = getattr(project, 'environment_name', None)
+		label = self.chip_label(selected if selected in names else 'Environment', CHIP_NAME)
+		content = ZW + escape(label).replace(' ', '&nbsp;') + ui.slot('', CHIP_DOT_GAP) + ui.icon('down', 'primary')
+		html = ui.link(content, self.select_environment, 'Environment: {} · select'.format(label), 'cfg more env') + ui.slot('', CHIP_GAP)
+		return html, 2 * CHIP_PAD + 0.8 + len(label) * CH + CHIP_DOT_GAP + 0.15 + CHIP_GAP
+
+	def select_environment(self):
+		self.ui.run_command('select_environment')
 
 	def tasks_tool(self):
 		"""The button that lists the tasks of the project, to run one
@@ -182,52 +205,65 @@ class Toolbar:
 			console.enable_input_mode()
 
 	def chip_items(self):
-		"""(item, status, selected) for each chip, in the order the project lists them
+		"""(item, status, selected) for each tab, in the order they were opened
 
-		A chip for each configuration that is running or paused, and one for the selection whatever
-		it is doing, so the controls always have a name beside them. A compound is only a chip while
-		it is the selection: what it started are chips of their own.
+		A configuration gets a tab when it is selected or starts running, after the tabs there are,
+		and it stays there (`kept`): started, stopped, selected or not, it is in the same place. A
+		tab goes when its cross is pressed (`remove_chip`), and for no other reason: selecting
+		something else moves the highlight and nothing else.
 
-		One that was running keeps its chip when it stops (`kept`): it is the one about to be
-		started again, and a chip that went with the stop had to be found in the list first. Every
-		chip goes when its cross is pressed (`remove_chip`).
+		The order is the order of opening and not the project's: a tab that took its place by the
+		project file moved in front of the others the moment it was started. A compound has no tab:
+		the selector names it, and what it started are tabs of their own.
 		"""
 		backend = self.ui.backend
 		kept = self.kept()
 		selection = backend.project.configuration_or_compound
 		# `is not None`: a configuration is a dict, and an empty one is still a selection
 		selected_id = selection.id_ish if selection is not None else None
-		rows = []
-		for item in (*backend.project.compounds, *backend.project.configurations):
-			selected = item.id_ish == selected_id
-			status = configurations.status_of(backend, item)
-			compound = item in backend.project.compounds
-			if status != 'Stopped' and not compound:
-				kept.add(item.name)
-			if selected or (not compound and item.name in kept):
-				rows.append((item, status, selected))
-		if selection is not None and not any(selected for _, _, selected in rows):
-			# a selection the project no longer lists still names what the controls act on
-			rows.append((selection, configurations.status_of(backend, selection), True))
-		return rows
+		items = {}
+		statuses = {}
+		for item in backend.project.configurations:
+			# of two with one name the first, as everything that goes by name finds it
+			if item.name in items:
+				continue
+			items[item.name] = item
+			statuses[item.name] = configurations.status_of(backend, item)
+		# the selection first: what was just picked and then started is one tab, opened by the pick
+		opened = [name for name, item in items.items() if item.id_ish == selected_id]
+		opened += [name for name, status in statuses.items() if status != 'Stopped']
+		for name in opened:
+			if name not in kept:
+				kept.append(name)
+		# one the project no longer lists has nothing to select or start
+		kept[:] = [name for name in kept if name in items]
+		return [(items[name], statuses[name], items[name].id_ish == selected_id) for name in kept]
+
+	def selection(self):
+		"""(item, status) of the selected configuration or compound, `None` with nothing selected"""
+		backend = self.ui.backend
+		selection = backend.project.configuration_or_compound
+		if selection is None:
+			return None
+		return selection, configurations.status_of(backend, selection)
 
 	def kept(self):
-		"""The names of the configurations that have a chip: those that were seen running
+		"""The names of the configurations that have a tab, in the order they were opened
 
-		Of the debugger and not of this bar: every panel has a bar, and they show the same chips.
+		Of the debugger and not of this bar: every panel has a bar, and they show the same tabs.
 		"""
 		backend = self.ui.backend
 		kept = getattr(backend, 'strip_kept', None)
 		if kept is None:
-			kept = backend.strip_kept = set()
+			kept = backend.strip_kept = []
 		return kept
 
 	def remove_chip(self, item):
-		"""The cross of a chip: it goes off the bar, and what it is running is stopped first
+		"""The cross of a tab: it goes off the bar, and what it is running is stopped first
 
 		Stopping is asked about first, in Sublime's own dialog: a cross pressed by mistake would
-		otherwise end a debug session. The selected chip can go too, and the selection passes to the
-		chip after it (or before it, at the end of the row); with no chip left, nothing is selected.
+		otherwise end a debug session. The selected tab can go too, and the selection passes to the
+		tab after it (or before it, at the end of the row); with no tab left, nothing is selected.
 		"""
 		backend = self.ui.backend
 		if configurations.status_of(backend, item) != 'Stopped':
@@ -251,7 +287,9 @@ class Toolbar:
 		except dap.Error as error:
 			backend.console.error(str(error))
 		# after the stop: a bar drawn while the session was going would have kept it again
-		self.kept().difference_update(names)
+		kept = self.kept()
+		kept[:] = [name for name in kept if name not in names]
+		# the selection is a tab for being selected, so a selected tab that goes is not selected
 		selection = backend.project.configuration_or_compound
 		if selection is not None and selection.id_ish == item.id_ish:
 			others = [row[0] for row in rows if row[0].id_ish != item.id_ish]
@@ -269,71 +307,102 @@ class Toolbar:
 			self.ui.invalidate()
 
 	def chips(self, room):
-		"""The chips and the list button that fit in `room` rem, and the width they take
+		"""The tabs and the selector that fit in `room` rem, and the width they take
 
-		The selected chip is always drawn, under its whole name; the others drop the words all the
-		names start with. When they do not all fit, chips go from the far end and the list button
-		counts them (`+2`): the list has every configuration. A selected chip too long for the room
-		is clipped, and when even that is too wide the caller wraps the strip.
+		Two kinds of thing, and each stays what it is.
+
+		The selector is the one box that chooses the configuration: always there, always last,
+		right beside the buttons that run it, with the chevron of the list in it and no cross, and
+		pressing it opens the list. The selection has a tab, highlighted, which is its name, so the
+		selector is the chevron alone: the bar is one line, and a name written twice cost the room
+		of a tab. It says `Select configuration` with none, and names a selection that has no tab:
+		a compound, or a tab that did not fit.
+
+		The tabs before it are the configurations that were selected or started (`chip_items`), in
+		the order they were opened, under their names without the words they all start with. They
+		are tabs and nothing else: pressing one makes it the selection, which highlights it where it
+		stands, and its cross takes it off the bar. No tab moves or goes because another was pressed
+		or because it was started or stopped, and none opens the list. Picking a configuration from
+		the list opens its tab after the others.
+
+		When they do not all fit, tabs go from the far end, the selected one last, and a count
+		(`+2`) before the selector says how many: the list has every configuration. A selector too
+		long for the room is clipped, and when even that is too wide the caller wraps the strip.
 		"""
 		ui = self.ui
 		rows = self.chip_items()
 		short = short_names([item.name for item, _, _ in rows])
-		entries = [(item, status, selected, self.chip_label(item.name if selected else name, CHIP_NAME if selected else CHIP_SHORT))
-			for (item, status, selected), name in zip(rows, short)]
+		tabs = [(item, status, selected, self.chip_label(name, CHIP_SHORT)) for (item, status, selected), name in zip(rows, short)]
+		selection = self.selection()
+		selector = (selection[0], selection[1], self.chip_label(selection[0].name, CHIP_NAME)) if selection else None
+		nothing = 'Select configuration'
 
-		def chip_width(entry):
+		def tab_width(entry):
 			return 2 * CHIP_PAD + CH + CHIP_DOT_GAP + len(entry[3]) * CH + CHIP_CROSS_GAP + CHIP_CROSS + 0.15 + CHIP_GAP
 
-		def more_label(hidden):
-			return '+{}'.format(hidden) if hidden else '' if entries else 'Select configuration'
+		def named():
+			# a tab that is highlighted already says what is selected
+			return not any(entry[2] for entry in tabs)
 
-		def more_width(hidden):
-			label = more_label(hidden)
-			return 2 * CHIP_PAD + 0.8 + (len(label) * CH + CHIP_DOT_GAP if label else 0) + 0.15
+		def selector_width():
+			if not named():
+				return 2 * CHIP_PAD + 0.8 + 0.15 + CHIP_GAP
+			# the dot and the name of the selection, or what it says with none, and the chevron
+			text = CH + CHIP_DOT_GAP + len(selector[2]) * CH if selector else len(nothing) * CH
+			return 2 * CHIP_PAD + text + CHIP_DOT_GAP + 0.8 + 0.15 + CHIP_GAP
+
+		def count_width(hidden):
+			return 2 * CHIP_PAD + len('+{}'.format(hidden)) * CH + 0.15 + CHIP_GAP if hidden else 0
 
 		def total(hidden):
-			return sum(chip_width(entry) for entry in entries) + more_width(hidden)
+			return sum(tab_width(entry) for entry in tabs) + count_width(hidden) + selector_width()
 
 		hidden = 0
-		while total(hidden) > room and any(not entry[2] for entry in entries):
-			entries.pop(max(index for index, entry in enumerate(entries) if not entry[2]))
+		while total(hidden) > room and tabs:
+			# from the far end, and the selected tab only when it is the last there is
+			others = [index for index, entry in enumerate(tabs) if not entry[2]]
+			tabs.pop(others[-1] if others else -1)
 			hidden += 1
-		if entries and total(hidden) > room:
-			item, status, selected, label = entries[0]
+		if selector and total(hidden) > room:
+			item, status, label = selector
 			keep = max(4, len(label) - int((total(hidden) - room) / CH) - 1)
-			entries[0] = (item, status, selected, self.chip_label(label, keep))
+			selector = (item, status, self.chip_label(label, keep))
 
-		html = ''
-		for entry in entries:
-			item, status, selected, label = entry
+		def dotted(status, label):
 			# The dot is a glyph coloured by the stylesheet, as the status badge it replaces was, so
 			# it is the very green and yellow the rest of the debugger uses: `var(--greenish)` held
 			# to a readable contrast by minihtml. A rasterised icon would have to resolve that colour
 			# itself, and what `view.style()` reports for it is not what the stylesheet draws.
 			kind = {'Paused': 'warnish', 'Running': 'infoish'}.get(status, 'faint')
 			dot = '<span class="{}">{}</span>'.format(kind, '&#9679;' if kind != 'faint' else '&#9675;')
-			content = dot + ui.slot('', CHIP_DOT_GAP) + escape(label).replace(' ', '&nbsp;')
-			# the selected chip opens the list, as the picker it replaces did
-			callback = self.picker.show if selected else partial(self.picker.select, item.id_ish)
+			return dot + ui.slot('', CHIP_DOT_GAP) + escape(label).replace(' ', '&nbsp;')
+
+		html = ''
+		for item, status, selected, label in tabs:
 			# The box is a span holding two links, the name and its cross: a link cannot hold another,
 			# and two boxes side by side show a seam where they meet, as minihtml rounds every corner
 			# of each or none. Its room on the right is a slot and not padding: minihtml leaves the
 			# right padding of a span out of the line, so the cross met the border and the next chip
 			# met this one.
 			active = ' active' if selected else ''
-			name = ui.link(content, callback, '{} · {}'.format(item.name, status), 'cfg-name' + active)
+			name = ui.link(dotted(status, label), partial(self.picker.select, item.id_ish), '{} · {}'.format(item.name, status), 'cfg-name' + active)
 			cross = ui.link(ui.slot(ui.icon('chip-close', 'default', drop=CHIP_CROSS_DROP), CHIP_CROSS, 'center'),
 				partial(self.remove_chip, item), 'Remove {} from the bar'.format(item.name), 'cfg-cross')
 			html += '<span class="cfg boxed{}">{}{}{}{}</span>'.format(active, name, ui.slot('', CHIP_CROSS_GAP), cross, ui.slot('', CHIP_PAD))
 			html += ui.slot('', CHIP_GAP)
-		label = more_label(hidden)
-		# the zero-width text gives a chip holding nothing but the chevron the line box, and so the
-		# height, of the chips with a name
-		# the chevron in the full text colour and the border of the selected chip: a small arrow in a
-		# faint box, dimmed like the names of the chips that are not selected, was hard to make out
-		content = ZW + (escape(label).replace(' ', '&nbsp;') + ui.slot('', CHIP_DOT_GAP) if label else '') + ui.icon('down', 'primary')
-		html += ui.link(content, self.picker.show, 'Select run configuration', 'cfg more')
+		if hidden:
+			html += ui.link('+{}'.format(hidden), self.picker.show, '{} more on the bar · show the list'.format(hidden), 'cfg count')
+			html += ui.slot('', CHIP_GAP)
+		chevron = ui.slot('', CHIP_DOT_GAP) + ui.icon('down', 'primary')
+		if not selector:
+			html += ui.link(escape(nothing).replace(' ', '&nbsp;') + chevron, self.picker.show, 'Select run configuration', 'cfg more selector')
+		else:
+			item, status, label = selector
+			# the zero-width text gives a box holding nothing but the chevron the line box, and so
+			# the height, of the ones with a name
+			content = dotted(status, label) + chevron if named() else ZW + ui.icon('down', 'primary')
+			html += ui.link(content, self.picker.show, '{} · {} · select run configuration'.format(item.name, status), 'cfg more selector')
+		html += ui.slot('', CHIP_GAP)
 		return html, total(hidden)
 
 	@staticmethod

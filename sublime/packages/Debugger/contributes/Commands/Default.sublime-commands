@@ -56,10 +56,10 @@
 		}
 	},
 	{
-		"caption": "Debugger: Ask Inputs Again",
+		"caption": "Debugger: Select Environment",
 		"command": "debugger",
 		"args": {
-			"action": "ask_inputs_again"
+			"action": "select_environment"
 		}
 	},
 	{

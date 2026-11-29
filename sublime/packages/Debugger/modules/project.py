@@ -4,8 +4,8 @@ from typing import Any, cast
 from . import core
 from . import dap
 
-from .inputs import SelectProcess, PromptInput
-from . import input_prompts
+from .inputs import SelectProcess, EnvironmentValues
+from . import environments
 
 from .dap import Configuration, ConfigurationCompound, Task
 from .settings import Settings
@@ -71,6 +71,8 @@ class Project:
 	def __init__(self, window: sublime.Window):
 		self.window = window
 		self.on_updated = core.Event[None]()
+		# a selection of the environment, which is remembered with the project
+		self.on_environment_selected = core.Event[None]()
 
 		self.tasks: list[Task] = []
 		self.compounds: list[ConfigurationCompound] = []
@@ -78,9 +80,13 @@ class Project:
 
 		self.configuration_or_compound: Configuration | ConfigurationCompound | None = None
 
-		# what `debugger_inputs` defines, and what each was last answered with
-		self.inputs: list[input_prompts.InputDefinition] = []
-		self.input_answers: dict[str, str] = {}
+		# what `debugger_environments` defines: the ones to choose from, and `"*"` under each
+		self.environments: list[environments.Environment] = []
+		self.shared_environment = environments.Environment(environments.SHARED)
+		# the name of the selected one, remembered with the project, and what each value that is
+		# asked for (`ask`, `pick`) was last answered with
+		self.environment_name: str | None = None
+		self.environment_answers: dict[str, str] = {}
 
 		# configurations that are in no file: generated to debug a test and listed beside the projects
 		# own for as long as they are of use, so everything that works by configuration works for them
@@ -116,7 +122,18 @@ class Project:
 		return {
 			'configuration_name': selection and selection.name,
 			'configuration_id_ish': selection and selection.id_ish,
+			'environment_name': self.environment_name,
 		}
+
+	@property
+	def selected_environment(self) -> environments.Environment | None:
+		'''The environment that is selected, if it is still one of the project'''
+		return next((environment for environment in self.environments if environment.name == self.environment_name), None)
+
+	def set_environment(self, name: str | None) -> None:
+		self.environment_name = name
+		self.on_updated()
+		self.on_environment_selected()
 
 	def is_transient(self, item: Configuration | ConfigurationCompound | None) -> bool:
 		return any(item is configuration for configuration in self.transient)
@@ -138,6 +155,9 @@ class Project:
 	def load_from_json(self, json: dict[str, Any]) -> Configuration | ConfigurationCompound | None:
 		configuration_name: str | None = json.get('configuration_name')
 		configuration_id_ish: str | None = json.get('configuration_id_ish')
+
+		environment_name = json.get('environment_name')
+		self.environment_name = environment_name if isinstance(environment_name, str) else None
 
 		if configuration_name and configuration_id_ish:
 			self.load_configuration(configuration_name, configuration_id_ish)
@@ -312,10 +332,12 @@ class Project:
 			with report_issues('Task', json, source):
 				tasks.append(Task.from_json(json, source))
 
-		entries = [json for json, _ in self._extract_from_project_data(data, 'debugger_inputs')]
-		self.inputs, problems = input_prompts.definitions(entries)
+		self.environments, self.shared_environment, problems = environments.read(data.get('debugger_environments'))
 		for problem in problems:
-			console.log('warn', f'debugger_inputs: {problem}')
+			console.log('warn', f'debugger_environments: {problem}')
+
+		if data.get('debugger_inputs'):
+			console.log('warn', 'debugger_inputs: inputs were removed, their values go in `debugger_environments` and are used as ${environment:NAME}')
 
 		# the generated ones are not in the data that was just read, and may be running
 		self.configurations = configurations + self.transient
@@ -365,12 +387,10 @@ class Project:
 
 		inputs: dict[str, dap.Input] = {
 			'select_process': SelectProcess(),
+			# new for every start, so each start asks, and the same for everything started
+			# together, so they are asked once
+			environments.PREFIX: EnvironmentValues(self),
 		}
-
-		# new for every start, so each start asks, and the same for everything started together,
-		# so they are asked once
-		for definition in self.inputs:
-			inputs[definition.variable] = PromptInput(definition, self.input_answers, Settings.inputs_ask)
 
 		for key, value in variables.items():
 			inputs[key] = dap.InputLiteral(value)

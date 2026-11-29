@@ -40,6 +40,7 @@ from .adapter import (
 from .configuration import (
 	Input,
 	InputLiteral,
+	InputNamespace,
 	ConfigurationVariables,
 	Configuration,
 	ConfigurationExpanded,

@@ -142,6 +142,7 @@ class Debugger(core.Dispose, dap.Debugger):
 		# at all. Drawn again whenever the project is read, and once this debugger is there to ask
 		# (`ProjectButtons.render` finds it by its window, so not before the constructor is done).
 		self.project.on_updated.add(lambda: sublime.set_timeout(project_buttons.refresh_all, 0))
+		self.project.on_environment_selected.add(self.save_data)
 		self.panel_height = self.load_panel_height()
 		self.breakpoints = dap.Breakpoints()
 		self.watch = Watch(self)

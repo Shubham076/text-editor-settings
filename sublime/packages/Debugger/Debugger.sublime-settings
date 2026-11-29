@@ -14,13 +14,6 @@
 	// each, so two configurations running at the same time can be told apart.
 	"session_panels": true,
 
-	// How often a value of `debugger_inputs` (`${input:id}`) is asked for.
-	// "always": on every start, offering the last answer first.
-	// "once": the first time, and the answer is used from then on without asking, until
-	// `Debugger: Ask Inputs Again` is run or Sublime is restarted.
-	// An input can say for itself with `"ask": "once"` or `"ask": "always"`, which wins over this.
-	"inputs_ask": "always",
-
 	// The debugger ui: the toolbar, tabs, panes (breakpoints, call stack, variables) and menus.
 	"ui": {
 		// Font size of the debugger ui: toolbar, tabs, panes and menus. Defaults to 87.5% of the font size in your preferences.
@@ -148,16 +141,13 @@
 		"github_personal_access_token": null,
 	},
 
-	// Configurations, tasks, inputs and compounds that every project has, as a project file lists them under `debugger_configurations` and the like.
+	// Configurations, tasks and compounds that every project has, as a project file lists them under `debugger_configurations` and the like.
 	"global": {
 		// Global debugger configurations that are accessible from every project
 		"configurations": [],
 
 		// Global debugger tasks that are accessible from every project
 		"tasks": [],
-
-		// Global debugger inputs, the values `${input:id}` asks for, that are accessible from every project
-		"inputs": [],
 
 		// Global debugger compounds that are accessible from every project
 		"compounds": [],

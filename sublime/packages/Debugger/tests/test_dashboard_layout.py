@@ -28,14 +28,14 @@ class DashboardLayoutTests(unittest.TestCase):
 		point, html, _, layout = toolbar[0]
 		self.assertEqual((point, layout), (0, self.sublime.LAYOUT_INLINE))
 		self.assertIn('toolbar joined strip', html)
-		self.assertIn('Select run configuration', html)
+		self.assertIn('class="cfg more selector"', html)
 		self.assertIn('class="tool" title="Show breakpoints"', html)
 		self.assertIn('class="tool" title="Run a task"', html)
 		self.assertNotIn('class="tabs"', html)
 		# the call stack is where the back arrow leads, so its strip carries the brand mark instead
 		self.assertNotIn('Back to call stack', html)
 		self.assertIn('<span class="brand" title="Debugger"><img class="icon ', html)
-		self.assertLess(html.index('class="brand"'), html.index('Select run configuration'))
+		self.assertLess(html.index('class="brand"'), html.index('class="cfg more selector"'))
 		self.assertAlmostEqual(ui.header_height, ui.font * 3.8 + 2)
 		# the view: tabs at the tab anchor, then the two panes; the toolbar anchors stay empty
 		content = view_set.update.call_args.args[0]

@@ -202,23 +202,32 @@ class EditConfiguration(Action):
 		debugger.project.open_project_configurations_file()
 
 
-class AskInputsAgain(Action):
-	name = 'Ask Inputs Again'
-	key = 'ask_inputs_again'
-	is_menu_main = False
+class SelectEnvironment(Action):
+	'''The environments of `debugger_environments`, to choose the one `${environment:NAME}` is looked up in'''
+
+	name = 'Select Environment'
+	key = 'select_environment'
 
 	# about the next start, not about anything in the panel
 	opens_debugger = False
 
-	def action(self, debugger: Debugger):
-		'''Forgets what the inputs of `debugger_inputs` were answered with, so the next start asks
+	@core.run
+	async def action(self, debugger: Debugger):
+		project = debugger.project
+		edit = ui.InputListItem(lambda: debugger.run_action(EditConfiguration), EditConfiguration.name, annotation=project.project_file_name or '')
 
-		For an input that is asked once this is how it is asked again. One that is asked on every
-		start goes back to offering its default.
-		'''
-		count = len(debugger.project.input_answers)
-		debugger.project.input_answers.clear()
-		debugger.console.info('The inputs are asked for on the next start' if count else 'No input has been answered yet')
+		if not project.environments:
+			debugger.console.info('No environments: add them to `debugger_environments` in the project file')
+			await ui.InputList('Environment')[[edit]]
+			return
+
+		selected = project.selected_environment
+		rows = [
+			ui.InputListItem(lambda name=environment.name: project.set_environment(name), environment.name, annotation='selected' if environment is selected else '')
+			for environment in project.environments
+		]
+		index = next((index for index, environment in enumerate(project.environments) if environment is selected), 0)
+		await ui.InputList('Environment', index)[rows + [edit]]
 
 
 class InstallAdapters(Action):

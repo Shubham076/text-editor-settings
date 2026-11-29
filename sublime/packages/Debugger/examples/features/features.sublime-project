@@ -5,12 +5,22 @@
 		},
 	],
 
-	// values a configuration asks for when it is started: ${input:id}
-	"debugger_inputs": [
-		{"id": "greeting", "type": "promptString", "description": "What to say", "default": "hello"},
-		// asked the first time only, `Debugger: Ask Inputs Again` asks for it again
-		{"id": "environment", "type": "pickString", "description": "Which environment?", "options": ["local", "staging", {"label": "Production (careful)", "value": "production"}], "default": "staging", "ask": "once"},
-	],
+	// values a configuration or a task uses as ${environment:NAME}, from the environment selected
+	// on the bar (or `Debugger: Select Environment`). "*" is laid under every environment
+	"debugger_environments": {
+		"*": {
+			// asked for on every start that uses it, offering the last answer
+			"GREETING": {"ask": "What to say", "default": "hello"},
+		},
+		"Local": {
+			"API_URL": "http://localhost:8080",
+		},
+		"Staging": {
+			"API_URL": "https://staging.shop.test",
+			// a list to choose from on every start that uses it
+			"REGION": {"pick": ["eu", {"label": "US East", "value": "us"}], "default": "eu"},
+		},
+	},
 
 	"debugger_tasks": [
 		// a task that ends: the debugger starts when it has
@@ -142,13 +152,21 @@
 			"console": "external",
 			"log": {"file": "logs/terminal.log", "append": true},
 		},
-		// asks for a text on every start and for the environment the first time only
+		// the values of the selected environment, and one that is asked for
 		{
-			"name": "Input prompts",
+			"name": "Environments",
 			"type": "python",
 			"request": "launch",
 			"program": "${project_path}/tools/echo_args.py",
-			"args": ["${input:greeting}", "--env", "${input:environment}", "--again", "${input:greeting}"],
+			"args": ["${environment:GREETING}", "--api", "${environment:API_URL}", "--again", "${environment:GREETING}"],
+		},
+		// uses REGION, which only Staging has
+		{
+			"name": "Environments (Staging only)",
+			"type": "python",
+			"request": "launch",
+			"program": "${project_path}/tools/echo_args.py",
+			"args": ["--api", "${environment:API_URL}", "--region", "${environment:REGION}"],
 		},
 		// the restart button asks the adapter to start the program again, in the same session
 		{

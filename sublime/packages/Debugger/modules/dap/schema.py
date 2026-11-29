@@ -213,27 +213,39 @@ def generate_lsp_json_schema():
 		'required': ['name', 'configurations'],
 	}
 
-	definitions['debugger_input'] = {
-		'properties': {
-			'id': {'type': 'string', 'description': 'The name it is used by: ${input:id}'},
-			'type': {
-				'type': 'string',
-				'enum': ['promptString', 'pickString'],
-				'description': 'promptString asks for text, pickString offers the list in options. promptString when not set',
-			},
-			'description': {'type': 'string', 'description': 'What is asked'},
-			'ask': {'type': 'string', 'enum': ['always', 'once'], 'description': 'always: asked on every start. once: asked the first time and used from then on, until Debugger: Ask Inputs Again. The inputs_ask setting when not set'},
-			'default': {'type': ['string', 'number', 'boolean'], 'description': 'What is offered the first time. After that it is the last answer'},
-			'options': {
-				'type': 'array',
-				'description': 'What a pickString is chosen from',
-				'items': {
-					'type': ['string', 'object'],
-					'properties': {'label': {'type': 'string'}, 'value': {'type': 'string'}},
+	definitions['debugger_environment'] = {
+		'type': 'object',
+		'description': 'Values used as ${environment:NAME} in configurations and tasks',
+		'additionalProperties': {
+			'anyOf': [
+				{'type': ['string', 'number', 'boolean'], 'description': 'Used as it is'},
+				{
+					'type': 'object',
+					'properties': {
+						'ask': {'type': 'string', 'description': 'Asked for as text on each start that uses it, offering the last answer'},
+						'default': {'type': ['string', 'number', 'boolean'], 'description': 'What is offered the first time'},
+					},
+					'required': ['ask'],
+					'additionalProperties': False,
 				},
-			},
+				{
+					'type': 'object',
+					'properties': {
+						'pick': {
+							'type': 'array',
+							'description': 'Chosen from on each start that uses it, starting on the last choice',
+							'items': {
+								'type': ['string', 'number', 'boolean', 'object'],
+								'properties': {'label': {'type': 'string'}, 'value': {'type': 'string'}},
+							},
+						},
+						'default': {'type': ['string', 'number', 'boolean'], 'description': 'The choice the list starts on the first time'},
+					},
+					'required': ['pick'],
+					'additionalProperties': False,
+				},
+			],
 		},
-		'required': ['id'],
 	}
 
 	definitions['debugger_task'] = {
@@ -306,10 +318,10 @@ def generate_lsp_json_schema():
 								'type': 'array',
 								'items': {'$ref': f'sublime://settings/debugger#/definitions/debugger_task'},
 							},
-							'debugger_inputs': {
-								'description': 'Debugger Inputs: values a configuration or a task asks for when it is started, used as ${input:id}',
-								'type': 'array',
-								'items': {'$ref': f'sublime://settings/debugger#/definitions/debugger_input'},
+							'debugger_environments': {
+								'description': 'Debugger Environments: named sets of values used as ${environment:NAME}, one selected at a time. "*" is laid under every environment',
+								'type': 'object',
+								'additionalProperties': {'$ref': f'sublime://settings/debugger#/definitions/debugger_environment'},
 							},
 							'debugger_compounds': {
 								'description': 'Debugger Compounds',

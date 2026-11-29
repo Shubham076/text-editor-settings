@@ -16,10 +16,10 @@ GROUPS = {
 	'inline_values': 'The values of variables written at the end of the lines that mention them, while stopped.',
 	'editor': 'What the debugger draws in your files.',
 	'adapters': 'Paths and options of the debug adapters.',
-	'global': 'Configurations, tasks, inputs and compounds that every project has, as a project file lists them under `debugger_configurations` and the like.',
+	'global': 'Configurations, tasks and compounds that every project has, as a project file lists them under `debugger_configurations` and the like.',
 }
 # the order of the settings file; a key that is not listed comes after these
-ORDER = ['open_at_startup', 'always_keep_visible', 'session_panels', 'inputs_ask', 'ui', 'console', 'inline_values', 'editor',
+ORDER = ['open_at_startup', 'always_keep_visible', 'session_panels', 'ui', 'console', 'inline_values', 'editor',
 	'test_configurations', 'adapters', 'global', 'integrated_output_panels', 'development']
 
 
@@ -212,18 +212,6 @@ class Settings:
 		description='Font size of the inline values. Defaults to 90% of the font size of the file they are drawn in.',
 	)
 
-	inputs_ask = Setting[str](
-		key='inputs_ask',
-		default='always',
-		description='''
-		How often a value of `debugger_inputs` (`${input:id}`) is asked for.
-		"always": on every start, offering the last answer first.
-		"once": the first time, and the answer is used from then on without asking, until
-		`Debugger: Ask Inputs Again` is run or Sublime is restarted.
-		An input can say for itself with `"ask": "once"` or `"ask": "always"`, which wins over this.
-		''',
-	)
-
 	font_size = Setting['float|None'](
 		key='ui.font_size',
 		default=None,
@@ -413,16 +401,6 @@ class Settings:
 		schema={
 			'type': 'array',
 			'items': {'$ref': 'sublime://settings/debugger#/definitions/debugger_task'},
-		},
-	)
-
-	global_debugger_inputs = Setting['list[Any]'](
-		key='global.inputs',
-		default=[],
-		description='Global debugger inputs, the values `${input:id}` asks for, that are accessible from every project',
-		schema={
-			'type': 'array',
-			'items': {'$ref': 'sublime://settings/debugger#/definitions/debugger_input'},
 		},
 	)
 

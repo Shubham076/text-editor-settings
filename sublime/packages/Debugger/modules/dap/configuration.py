@@ -25,6 +25,16 @@ class InputLiteral(Input):
 		return self.value
 
 
+class InputNamespace(Input):
+	'''Every `${prefix:name}` of one prefix, looked up by name when it is used
+
+	Listed in the variables under the prefix with its colon, `environment:`, and asked for the
+	name of each `${environment:NAME}` there is no variable of its own for.
+	'''
+
+	async def lookup(self, name: str) -> str: ...
+
+
 ConfigurationVariables = Dict[str, Input]
 
 
@@ -145,20 +155,35 @@ async def async_expand_variables(json: Any, variables: ConfigurationVariables, s
 	A configuration is expanded each time it is started, from the configuration as it is written.
 	Filling the lists and objects inside it in where they stand would leave the answers in place
 	of the variables, and the second start would have nothing to ask for or to look up: an
-	`${input:name}` answered once and for all, a `${file}` stuck on the file of the first run.
+	`${environment:TEST}` answered once and for all, a `${file}` stuck on the file of the first run.
+
+	A `${prefix:name}` that has no variable of its own is looked up by the namespace of its prefix,
+	the variable named `prefix:` (`dap.InputNamespace`), which says itself what is wrong.
 	'''
 	if type(json) is str:
 		regex = re.compile(r'(\${([^}]*)})')
 		for match, key in regex.findall(json):
+			namespace = variables.get(key.split(':', 1)[0] + ':') if ':' in key else None
+
 			if value := variables.get(key):
 				value = await value.resolve()
+
+				json = json.replace(match, value)
+
+			elif namespace and hasattr(namespace, 'lookup'):
+				value = await namespace.lookup(key.split(':', 1)[1])
 
 				json = json.replace(match, value)
 
 			elif not supress_errors:
 				error = f'Unable to expand variable ${{{key}}}, available variables\n\n'
 				for variable in variables:
-					error += f'${{{variable}}}\n'
+					# a namespace is its prefix and a name: `${environment:NAME}`
+					error += f'${{{variable}NAME}}\n' if variable.endswith(':') else f'${{{variable}}}\n'
+
+				if key.startswith('input:'):
+					# `debugger_inputs` became values of `debugger_environments`
+					error = f'${{{key}}}: debugger inputs were removed, define {key[6:]} in `debugger_environments` and use ${{environment:{key[6:]}}}\n\n' + error
 
 				raise Error(error)
 

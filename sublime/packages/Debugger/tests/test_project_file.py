@@ -28,8 +28,7 @@ class ProjectFileTests(unittest.TestCase):
 		sublime.decode_value = json.loads
 		self.modules = patch.dict(sys.modules, {
 			'_pft': root, '_pft.modules': package, '_pft.modules.core': core, '_pft.modules.dap': dap,
-			'_pft.modules.inputs': types.SimpleNamespace(SelectProcess=Mock(), PromptInput=Mock()),
-			'_pft.modules.input_prompts': types.SimpleNamespace(),
+			'_pft.modules.inputs': types.SimpleNamespace(SelectProcess=Mock(), EnvironmentValues=Mock()),
 			'_pft.modules.settings': types.SimpleNamespace(Settings=types.SimpleNamespace()),
 			'sublime': sublime,
 		})
@@ -37,7 +36,12 @@ class ProjectFileTests(unittest.TestCase):
 		self.addCleanup(self.modules.stop)
 		package.core = core
 		package.dap = dap
-		package.input_prompts = sys.modules['_pft.modules.input_prompts']
+		environments_spec = importlib.util.spec_from_file_location('_pft.modules.environments', ROOT / 'modules' / 'environments.py')
+		environments = importlib.util.module_from_spec(environments_spec)
+		sys.modules[environments_spec.name] = environments
+		self.addCleanup(lambda: sys.modules.pop(environments_spec.name, None))
+		environments_spec.loader.exec_module(environments)
+		package.environments = environments
 		spec = importlib.util.spec_from_file_location('_pft.modules.project', ROOT / 'modules' / 'project.py')
 		self.module = importlib.util.module_from_spec(spec)
 		sys.modules[spec.name] = self.module
