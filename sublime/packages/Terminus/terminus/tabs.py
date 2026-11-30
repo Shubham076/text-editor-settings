@@ -39,6 +39,10 @@ NUMBER_KEY = "terminus_view.tab_number"
 # on the input strip: that it is one, and the panel it belongs to
 STRIP_FLAG = "terminus_strip"
 STRIP_PANEL = "terminus_strip.panel"
+
+# the longest a name is drawn before it is cut, and the shortest it is cut to when the row is full
+NAME_MAX = 28
+NAME_MIN = 6
 # Sublime draws a history arrow at the right end of an io panel's input strip
 STRIP_ARROW = 40
 
