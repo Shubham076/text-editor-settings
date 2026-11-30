@@ -1,6 +1,17 @@
-"""One clickable tab per terminal, drawn at the foot of a plain panel.
+"""The tab strip under a terminal panel: one tab per terminal, pinned below the output
 
-The strip is a block phantom, not a second input field: Tab stays in the terminal.
+Sublime shows one panel at a time and gives a panel no tabs, so with a few terminals open
+there was nothing on screen to say which one was showing or what else was open. A row of
+tabs drawn into the terminal itself scrolls away with the output, and one that is put back
+at the foot of it as the output moves trails behind while it scrolls. What does stay put is
+the one-line input strip of an io panel (`Window.create_io_panel`): it sits under the output
+and never scrolls. So a terminal that lives in a panel is opened as an io panel
+(`create_panel`) and its strip, which never takes input, is the canvas for a row of tabs
+drawn as a phantom. The `panel_tab_strip` setting turns the tabs off.
+
+Every terminal is still a panel of its own, so every one has a strip of its own. They all
+draw the same row and each marks its own terminal as the one showing: a strip is only ever
+on screen while its panel is.
 
     [>_ Terminal 1] [>_ Terminal 2] [>_ Terminal 3 x] [+]                 [search] [clear]
 
@@ -16,27 +27,23 @@ import time
 import sublime
 import sublime_plugin
 
-from .const import DEFAULT_PANEL, EXEC_PANEL
+from .const import EXEC_PANEL
 from .terminal import Terminal
 
 
+# on the terminal view: the id of its input strip (if it has one), when it was opened
+STRIP_KEY = "terminus_view.strip_id"
 ORDER_KEY = "terminus_view.tab_order"
 NAME_KEY = "terminus_view.tab_name"
 NUMBER_KEY = "terminus_view.tab_number"
-# on a panel that has not been shown yet: the height it is to come out at
-OPEN_HEIGHT_KEY = "terminus_view.open_height"
-# on the window: the height its terminals were last seen at
-HEIGHT_KEY = "terminus_panel_height"
+# on the input strip: that it is one, and the panel it belongs to
+STRIP_FLAG = "terminus_strip"
+STRIP_PANEL = "terminus_strip.panel"
+# Sublime draws a history arrow at the right end of an io panel's input strip
+STRIP_ARROW = 40
 
-# the longest a name is drawn before it is cut, and the shortest it is cut to when the row is full
-NAME_MAX = 28
-NAME_MIN = 6
-# A block phantom adds two layout pixels above and below its minihtml.
-BLOCK_PADDING = 4
-
-_phantoms = {}      # terminal view id -> PhantomSet (a dropped set takes its phantoms with it)
-_footers = {}       # view id -> (row html, click handler, height, current spacer)
-_signatures = {}    # terminal view id -> what the row was last drawn from
+_phantoms = {}      # strip view id -> PhantomSet (kept: a set dropped takes its phantoms with it)
+_signatures = {}    # strip view id -> what the row was last drawn from
 _images = {}
 _polling = False
 # this module as it was loaded: a reload leaves the old one running its timers, and it has to stop
@@ -52,17 +59,18 @@ def create_panel(window, panel_name, like=None):
     this one replaces (a reset destroys the panel and makes it again), whose place in the row
     and name carry over.
     """
-    tabbed = panel_name != EXEC_PANEL and tab_strip_enabled()
-    height = height_wanted(window, like) if tabbed else None
-    view = window.create_output_panel(panel_name)
-    if not tabbed:
-        return view
+    if panel_name == EXEC_PANEL or not tabs_enabled(window):
+        return window.create_output_panel(panel_name)
+
+    view, strip = window.create_io_panel(panel_name, lambda text: None)
+    configure_strip(strip, panel_name)
 
     # the lowest number no other terminal of the window has: closing "Terminal 2" frees the 2
     taken = {v.settings().get(NUMBER_KEY) for _, v in panels(window)}
     number = next(n for n in range(1, len(taken) + 2) if n not in taken)
 
     settings = view.settings()
+    settings.set(STRIP_KEY, strip.id())
     settings.set(ORDER_KEY, time.time())
     settings.set(NUMBER_KEY, number)
     if like:
@@ -70,135 +78,47 @@ def create_panel(window, panel_name, like=None):
         for key in (ORDER_KEY, NAME_KEY, NUMBER_KEY):
             if old.get(key) is not None:
                 settings.set(key, old.get(key))
-    if height:
-        settings.set(OPEN_HEIGHT_KEY, height)
     return view
 
 
-def tab_strip_enabled():
+def tabs_enabled(window):
+    if not hasattr(window, "create_io_panel"):
+        return False
     return bool(sublime.load_settings("Terminus.sublime-settings").get("panel_tab_strip", True))
 
 
-# -- height ------------------------------------------------------------------------------------
-#
-# Every terminal is a panel of its own and Sublime keeps a height for each panel, so left alone
-# the tabs are as many heights as there are terminals. There is nothing to set the height of a
-# panel with. Sublime sizes a panel once, the first time it is shown: `PANEL_LINES` lines of
-# the view's font and `PANEL_EXTRA` pixels, unless a height is saved in the workspace under the
-# panel's name (the one it was last dragged to), which it then gets back whatever its font is
-# (measured, not documented). So a new terminal is given a name that has no other height saved
-# (`panel_name_for`) and is shown for the first time with lines as tall as it takes to come
-# out at the height the other terminals have (`show`). A line is a whole number of pixels, so
-# the height is matched to within `PANEL_LINES / 2` pixels. A terminal that is already open
-# cannot be made to follow when the edge of another one is dragged.
-PANEL_LINES = 6
-PANEL_EXTRA = 6
-# the font a panel is sized with: small, so that any height can be made up with line padding
-SIZING_FONT = 7
-# how close a height has to be to the one wanted to be taken for it
-HEIGHT_TOLERANCE = PANEL_LINES / 2 + 1
-# names tried before settling for one with another height
-NAME_ATTEMPTS = 40
+def configure_strip(strip, panel_name):
+    settings = strip.settings()
+    for key, value in {
+        "gutter": False, "line_numbers": False, "margin": 0, "line_padding_top": 0,
+        "line_padding_bottom": 0, "draw_indent_guides": False, "draw_white_space": "none",
+        "scroll_past_end": False, "word_wrap": False, "highlight_line": False, "is_widget": True,
+        "rulers": [], "auto_complete": False, STRIP_FLAG: True, STRIP_PANEL: panel_name,
+    }.items():
+        settings.set(key, value)
+    strip.set_read_only(True)
 
 
-def height_of(view):
-    try:
-        height = view.viewport_extent()[1]
-    except Exception:
+def strip_of(view):
+    """The input strip of a terminal's panel, if its tabs are drawn in one"""
+    strip_id = view.settings().get(STRIP_KEY)
+    if not strip_id:
         return None
-    return height if isinstance(height, (int, float)) and height > 0 else None
+    strip = sublime.View(strip_id)
+    return strip if strip.is_valid() else None
 
 
-def height_wanted(window, like=None):
-    """The height a new terminal should have: that of the one showing, or of any other
-
-    With no terminal open it is the height they were last seen at. `like` is the view a new
-    one replaces.
-    """
-    height = height_of(like) if like else None
-    if height:
-        return height
-    items = panels(window)
-    active = window.active_panel() or ""
-    for name, view in items:
-        if active == "output." + name and height_of(view):
-            return height_of(view)
-    for _, view in reversed(items):
-        if height_of(view):
-            return height_of(view)
-    saved = window.settings().get(HEIGHT_KEY)
-    return saved if isinstance(saved, (int, float)) and saved > 0 else None
+def panel_name_of(view):
+    strip = strip_of(view)
+    return strip.settings().get(STRIP_PANEL) if strip else None
 
 
-def panel_name_for(window):
-    """A free name for a new terminal, whose panel will come out at the height of the others
-
-    Each name is tried with a throwaway panel, shown and destroyed on the spot. It either comes
-    out at the height of a panel never seen before (nothing is saved under the name, and `show`
-    can give it any height) or at a saved one, which only does if it is the height wanted.
-    """
-    wanted = height_wanted(window) if tab_strip_enabled() else None
-    first_free = chosen = None
-    previous = window.active_panel()
-    shown = False
-    index = 1
-    for _ in range(NAME_ATTEMPTS):
-        candidate = DEFAULT_PANEL if index == 1 else "{} {:d}".format(DEFAULT_PANEL, index)
-        index += 1
-        if window.find_output_panel(candidate):
-            continue
-        first_free = first_free or candidate
-        if not wanted:
-            # the first terminal: whatever height its name remembers is the one to keep
-            break
-        view = window.create_output_panel(candidate, True)
-        view.settings().set("font_size", SIZING_FONT)
-        fresh = view.line_height()
-        window.run_command("show_panel", {"panel": "output." + candidate})
-        shown = True
-        height = height_of(view)
-        window.destroy_output_panel(candidate)
-        if not fresh or not height:
-            # nothing to measure with: the name is as good as any
-            chosen = candidate
-            break
-        if abs(height - (PANEL_LINES * fresh + PANEL_EXTRA)) <= 1 or abs(height - wanted) <= HEIGHT_TOLERANCE:
-            chosen = candidate
-            break
-    if shown:
-        if previous:
-            window.run_command("show_panel", {"panel": previous})
-        else:
-            window.run_command("hide_panel")
-    return chosen or first_free or DEFAULT_PANEL
-
-
-def show(window, view, panel_name):
-    """Shows the panel of a terminal; the first time, at the height the other terminals have
-
-    The font and the padding set here are only there for the moment the panel is sized.
-    """
-    settings = view.settings()
-    wanted = settings.get(OPEN_HEIGHT_KEY)
-    settings.erase(OPEN_HEIGHT_KEY)
-    if not wanted:
-        window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
-        return
-    keys = ("font_size", "line_padding_top", "line_padding_bottom")
-    before = {key: settings.get(key) for key in keys}
-    try:
-        settings.set("font_size", SIZING_FONT)
-        settings.set("line_padding_top", 0)
-        settings.set("line_padding_bottom", 0)
-        line = round((wanted - PANEL_EXTRA) / PANEL_LINES)
-        settings.set("line_padding_top", max(0, int(line - view.line_height())))
-        window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
-    finally:
-        for key, value in before.items():
-            if value is None:
-                settings.erase(key)
-            else:
-                settings.set(key, value)
+def window_of(panel_name, view_id):
+    for window in sublime.windows():
+        view = window.find_output_panel(panel_name)
+        if view and view.id() == view_id:
+            return window
+    return None
 
 
 def order_of(window, panel_name):
@@ -216,7 +136,7 @@ def panels(window):
             continue
         name = panel[len("output."):]
         view = window.find_output_panel(name)
-        if not view or not view.settings().get("terminus_view") or not view.settings().get(ORDER_KEY):
+        if not view or not view.settings().get("terminus_view") or not strip_of(view):
             continue
         found.append((view.settings().get(ORDER_KEY) or 0, name, view))
     found.sort(key=lambda entry: entry[0])
@@ -268,7 +188,7 @@ class Metrics:
     so a monospaced font: the strip is given the font of the terminal above it.
     """
 
-    def __init__(self, view):
+    def __init__(self, view, strip):
         preferences = sublime.load_settings("Preferences.sublime-settings")
         settings = view.settings()
         editor_font = preferences.get("font_size", 12) or 12
@@ -281,15 +201,8 @@ class Metrics:
         self.height = round(self.font * 2.5)
         self.icon = round(self.font * 1.15)
         self.gap = self.char                    # every gap along the row is one space
-        # the band runs the whole width of the panel; what is drawn on it stops short of the
-        # right edge, which also takes up what the widths worked out here are off by
-        self.width = max(0, int(view.viewport_extent()[0]))
-        self.left = round(self.char / 2)
-        self.slack = round(2 * self.char) + 8
-        # the room above and under the tabs, and the line between the band and the output
-        self.pad = max(3, round(self.font * 0.3))
-        self.border = 2
-        self.strip = self.height + 2 * self.pad + self.border
+        width = strip.viewport_extent()[0] or view.viewport_extent()[0]
+        self.width = int(width - STRIP_ARROW) if width else 0
 
     def tab(self, name, active):
         # a space, the icon, a space, the name and two spaces; or one and the cross and one
@@ -302,10 +215,10 @@ class Metrics:
         return self.icon + 2 * self.gap + 1
 
 
-def row(view, panel_name, items, metrics):
+def row(view, strip, panel_name, items, metrics):
     """The html of the row drawn in the strip of `panel_name`"""
     m = metrics
-    dark = is_dark(view)
+    dark = is_dark(strip)
     variant = "dark" if dark else "light"
     names = [label(v, name) for name, v in items]
 
@@ -313,12 +226,11 @@ def row(view, panel_name, items, metrics):
     fixed = 3 * m.button() + 6
     limit = NAME_MAX
     shown = [cut(name, limit) for name in names]
-    room = m.width - m.left - m.slack
-    while limit > NAME_MIN and fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items)) > room:
+    while limit > NAME_MIN and fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items)) > m.width:
         limit -= 1
         shown = [cut(name, limit) for name in names]
     used = fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items))
-    spacer = max(0, int(m.width - m.left - m.slack - used))
+    spacer = max(0, int(m.width - used))
 
     def img(name, cls="icon"):
         return '<img class="{}" src="{}">'.format(cls, image(variant, name))
@@ -350,16 +262,11 @@ def row(view, panel_name, items, metrics):
         html.escape(panel_name, quote=True), img("trash"), gap=gap))
 
     line = "color(var(--foreground) alpha(0.14))"
-    # the band is a shade off the output above it, under a line that is plain to see: what
-    # the input strip of a panel looks like, which is where the tabs were drawn before
-    band = "color(var(--foreground) alpha({}))".format(0.10 if dark else 0.07)
-    edge = "color(var(--foreground) alpha({}))".format(0.30 if dark else 0.26)
     top = max(0, round((m.height - m.font * 1.35) / 2) - 1)
     css = """
         html, body {{ margin: 0; padding: 0; }}
         body {{ font-size: {font}px; {face} }}
-        .row {{ width: {width}px; height: {height}px; padding: {pad}px 0 {pad}px {left}px;
-                background-color: {band}; border-top: {border}px solid {edge}; }}
+        .row {{ height: {height}px; }}
         a {{ text-decoration: none; color: color(var(--foreground) alpha(0.55)); }}
         .tab {{ display: inline-block; padding: {top}px 0 {top}px 0; }}
         .on {{ display: inline-block; background-color: color(var(--foreground) alpha({on})); color: var(--foreground); }}
@@ -370,83 +277,52 @@ def row(view, panel_name, items, metrics):
         .icon {{ width: {icon}px; height: {icon}px; }}
     """.format(
         font=m.font, face='font-family: "{}";'.format(m.font_face) if m.font_face else "",
-        width=m.width - m.left, height=m.height, pad=m.pad, left=m.left, border=m.border,
-        band=band, edge=edge, top=top, icon=m.icon,
+        height=m.height, top=top, icon=m.icon,
         line=line, on=0.22 if dark else 0.17)
     return '<body id="terminus-tabs"><style>{}</style><div class="row">{}</div></body>'.format(css, "".join(parts))
 
 
 def draw(window, view, panel_name, items):
-    metrics = Metrics(view)
+    strip = strip_of(view)
+    if not strip:
+        return
+    metrics = Metrics(view, strip)
     if not metrics.width:
         # not laid out yet: the poll draws it once it has a width
         return
-    content = row(view, panel_name, items, metrics)
-    phantoms = _phantoms.get(view.id())
+    if metrics.font_face and strip.settings().get("font_face") != metrics.font_face:
+        strip.settings().set("font_face", metrics.font_face)
+    content = row(view, strip, panel_name, items, metrics)
+    phantoms = _phantoms.get(strip.id())
     if not phantoms:
         # whatever a copy of this module from before a reload drew is still there
-        view.erase_phantoms("terminus_tabs")
-        phantoms = _phantoms[view.id()] = sublime.PhantomSet(view, "terminus_tabs")
-    old = _footers.get(view.id())
-    height = metrics.strip + BLOCK_PADDING
-    _footers[view.id()] = (content, lambda href: navigate(window, href), height, old[3] if old else 0)
-    _signatures[view.id()] = signature(view)
-    view.settings().set("terminus_view.tab_strip_height", height)
-    place_footer(view, redraw=True)
+        strip.erase_phantoms("terminus_tabs")
+        phantoms = _phantoms[strip.id()] = sublime.PhantomSet(strip, "terminus_tabs")
+    phantoms.update([sublime.Phantom(
+        sublime.Region(0), content, sublime.LAYOUT_INLINE,
+        lambda href: navigate(window, href))])
+    _signatures[strip.id()] = signature(view, strip)
+    fit(strip, metrics.height)
 
 
-def footer_band(view):
-    """The strip's anchor and occupied vertical interval in document coordinates."""
-    phantoms = _phantoms.get(view.id())
-    if phantoms and phantoms.phantoms:
-        locations = view.query_phantoms([phantoms.phantoms[0].id])
-        if locations and locations[0].a >= 0:
-            anchor = view.line(locations[0].a).end()
-            start = view.text_to_layout(anchor)[1] + view.line_height()
-            if anchor < view.size():
-                end = view.text_to_layout(anchor + 1)[1]
-            else:
-                _, _, height, spacer = _footers[view.id()]
-                end = start + height + spacer
-            return anchor, start, end
-    return -1, float("inf"), float("inf")
+def fit(strip, height):
+    """Sizes the input strip to the row
 
-
-def without_footer(y, start, end):
-    return y - max(0, min(y, end) - start)
-
-
-def place_footer(view, top=None, redraw=False):
-    """Lay out a block under the last visible terminal row, not under the prompt."""
-    footer = _footers.get(view.id())
-    if not footer:
+    The input strip of an io panel is one line of text tall and nothing but its font size
+    changes that, so the font size is scaled by how far off the height is. One pass gets
+    close; the poll keeps at it until it is within two pixels.
+    """
+    current = strip.viewport_extent()[1]
+    if current <= 0 or abs(current - (height + 2)) <= 2:
         return
-    content, navigate_link, height, old_spacer = footer
-    anchor, start, end = footer_band(view)
-    x, scroll_y = view.viewport_position()
-    if top is None:
-        top = without_footer(scroll_y, start, end)
-    target = top + view.viewport_extent()[1] - height
-    probe = max(0, target - view.line_height())
-    if probe >= start:
-        probe += end - start
-    point = view.line(view.layout_to_text((0, probe))).end()
-    line_y = without_footer(view.text_to_layout(point)[1], start, end)
-    spacer = max(0, int(target - line_y - view.line_height()))
-    if redraw or point != anchor or spacer != old_spacer:
-        # Blank space is layout only: it never becomes selectable terminal text.
-        padding = '<div style="height:{}px"></div>'.format(spacer)
-        html = content.replace('<div class="row">', padding + '<div class="row">', 1)
-        _phantoms[view.id()].update([sublime.Phantom(
-            sublime.Region(point), html, sublime.LAYOUT_BLOCK, navigate_link)])
-        _footers[view.id()] = (content, navigate_link, height, spacer)
-    if view.viewport_position()[1] != top:
-        view.set_viewport_position((x, top), False)
+    settings = strip.settings()
+    size = settings.get("font_size") or 12
+    settings.set("font_size", max(6, min(200, round(size * (height + 2) / current, 1))))
 
 
-def signature(view):
+def signature(view, strip):
     preferences = sublime.load_settings("Preferences.sublime-settings")
-    return (view.viewport_extent()[0], str(view.style()),
+    return (strip.viewport_extent()[0], view.viewport_extent()[0], str(strip.style()),
             preferences.get("font_size"), preferences.get("font_face"), view.settings().get("font_face"))
 
 
@@ -457,11 +333,10 @@ def refresh(window):
     items = panels(window)
     for name, view in items:
         draw(window, view, name, items)
-    live = {view.id() for _, view in items}
+    live = {strip.id() for strip in (strip_of(view) for _, view in items) if strip}
     if not any(panels(other) for other in sublime.windows() if other.id() != window.id()):
         for strip_id in [strip_id for strip_id in _phantoms if strip_id not in live]:
             _phantoms.pop(strip_id, None)
-            _footers.pop(strip_id, None)
             _signatures.pop(strip_id, None)
 
     from .render import refresh_terminus_status
@@ -488,25 +363,24 @@ def poll():
     global _polling
     if sys.modules.get(__name__) is not _module:
         return
-    visible = False
+    any_panel = False
     for window in sublime.windows():
-        active = window.active_panel() or ""
-        if not active.startswith("output."):
+        items = panels(window)
+        if not items:
             continue
-        view = window.find_output_panel(active[len("output."):])
-        if view and view.settings().get(ORDER_KEY):
-            visible = True
-            if _signatures.get(view.id()) != signature(view):
+        any_panel = True
+        active = window.active_panel()
+        for name, view in items:
+            if active != "output." + name:
+                continue
+            strip = strip_of(view)
+            if not strip:
+                continue
+            if _signatures.get(strip.id()) != signature(view, strip):
                 refresh(window)
             else:
-                place_footer(view)
-            # kept on the window, so the next terminal matches after the last one is closed
-            height = height_of(view)
-            if height and window.settings().get(HEIGHT_KEY) != height:
-                window.settings().set(HEIGHT_KEY, height)
-    if visible:
-        sublime.set_timeout(poll, 100)
-    elif any(panels(window) for window in sublime.windows()):
+                fit(strip, Metrics(view, strip).height)
+    if any_panel:
         sublime.set_timeout(poll, 500)
     else:
         _polling = False
@@ -604,7 +478,97 @@ class TerminusTabNameInputHandler(sublime_plugin.TextInputHandler):
         return "name of the terminal (empty for its number)"
 
 
+# -- the Tab key -------------------------------------------------------------------------------
+#
+# An io panel is two fields, the output and the input strip, and Sublime moves the focus from
+# one to the other on Tab before any key binding is looked at: the key never gets to the
+# terminal, the strip gets the focus instead (seen in a log of the events, not documented).
+# So when the strip is given the focus straight from its own terminal and not by the mouse,
+# that was a Tab, and it is passed on to the shell as the focus is given back.
+
+# how long ago, in seconds, the terminal must have lost the focus for the strip to have got it by Tab
+TAB_WINDOW = 0.2
+# how long after a click on the strip the focus it gets is still put down to that click
+CLICK_WINDOW = 0.5
+SHIFT_FLAG = 1 << 17
+
+_left = (0, 0.0)    # the view that last lost the focus, and when
+_clicked = {}       # strip view id -> when it was last clicked
+_appkit = None
+
+
+def appkit(selector):
+    """What `NSEvent` answers to a class method that takes nothing and gives a number, or None"""
+    global _appkit
+    if _appkit is None:
+        _appkit = False
+        if sublime.platform() == "osx":
+            try:
+                import ctypes
+                import ctypes.util
+                ctypes.cdll.LoadLibrary(ctypes.util.find_library("AppKit"))
+                objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+                objc.objc_getClass.restype = ctypes.c_void_p
+                objc.objc_getClass.argtypes = [ctypes.c_char_p]
+                objc.sel_registerName.restype = ctypes.c_void_p
+                objc.sel_registerName.argtypes = [ctypes.c_char_p]
+                send = ctypes.CFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+                _appkit = (objc, send, objc.objc_getClass(b"NSEvent"))
+            except Exception:
+                _appkit = False
+    if not _appkit:
+        return None
+    try:
+        objc, send, event = _appkit
+        return send(event, objc.sel_registerName(selector))
+    except Exception:
+        return None
+
+
+def came_by_tab(strip, output):
+    """Whether the strip was just given the focus by a Tab typed in its terminal"""
+    now = time.time()
+    left, when = _left
+    if left != output.id() or now - when > TAB_WINDOW:
+        # it had the focus from somewhere else: a panel that is shown gives it to its strip first
+        return False
+    if now - _clicked.get(strip.id(), 0) < CLICK_WINDOW:
+        return False
+    return not appkit(b"pressedMouseButtons")
+
+
 class TerminusTabsListener(sublime_plugin.EventListener):
+    def on_deactivated(self, view):
+        global _left
+        _left = (view.id(), time.time())
+
+    def on_text_command(self, view, name, args):
+        if name == "drag_select" and view.settings().get(STRIP_FLAG):
+            _clicked[view.id()] = time.time()
+
     def on_activated(self, view):
-        if view.settings().get(ORDER_KEY):
-            refresh(view.window())
+        settings = view.settings()
+        if settings.get(STRIP_FLAG):
+            # the strip is only there to be drawn on: the terminal gets the keys back, and
+            # with them the Tab that Sublime spent on moving the focus here
+            panel_name = settings.get(STRIP_PANEL)
+            for window in sublime.windows():
+                output = window.find_output_panel(panel_name) if panel_name else None
+                if output and output.settings().get(STRIP_KEY) == view.id():
+                    key = None
+                    if came_by_tab(view, output):
+                        key = {"key": "tab"}
+                        if (appkit(b"modifierFlags") or 0) & SHIFT_FLAG:
+                            key["shift"] = True
+
+                    def back(window=window, output=output, key=key):
+                        window.focus_view(output)
+                        if key:
+                            output.run_command("terminus_keypress", key)
+                    sublime.set_timeout(back)
+                    break
+        elif settings.get("terminus_view") and settings.get(STRIP_KEY):
+            panel_name = panel_name_of(view)
+            window = window_of(panel_name, view.id()) if panel_name else None
+            if window:
+                refresh(window)

@@ -9,7 +9,6 @@ from functools import lru_cache
 from wcwidth import wcswidth
 
 
-from . import tabs
 from .const import CONTINUATION
 from .ptty import XTERM_256_COLORS
 from .terminal import Terminal
@@ -41,6 +40,7 @@ def terminus_status_text(window, panel_name):
     showing, so the status bar only counts them. A terminal without a tab (one
     another package opened in a panel of its own) is still named, as before.
     """
+    from . import tabs
     count = len(tabs.panels(window)) if window else 0
     if count:
         return "{} terminal{}".format(count, "" if count == 1 else "s")
@@ -475,16 +475,9 @@ class TerminusShowCursorCommand(sublime_plugin.TextCommand, TerminusViewMixin):
     def scroll_to_cursor(self, terminal):
         view = self.view
         last_y = view.text_to_layout(view.size())[1]
-        strip_height = view.settings().get("terminus_view.tab_strip_height", 0)
+        viewport_y = last_y - view.viewport_extent()[1] + view.line_height()
         offset_y = view.text_to_layout(view.text_point(terminal.offset, 0))[1]
-        if strip_height:
-            _, start, end = tabs.footer_band(view)
-            last_y = tabs.without_footer(last_y, start, end)
-            # Align the top row's box, not its text, so the prompt keeps its top padding.
-            offset_y = tabs.without_footer(offset_y, start, end) - view.text_to_layout(0)[1]
-        viewport_y = last_y - view.viewport_extent()[1] + view.line_height() + strip_height
         y = max(offset_y, viewport_y)
-        tabs.place_footer(view, top=y)
         view.settings().set("terminus_view.viewport_y", y)
         view.set_viewport_position((0, y), False)
 

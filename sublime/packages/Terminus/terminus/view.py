@@ -59,9 +59,6 @@ def view_size(view, default=None, force=None):
     if nb_columns < 1:
         nb_columns = 1
 
-    strip_height = view.settings().get("terminus_view.tab_strip_height", 0)
-    if strip_height:
-        pixel_height -= strip_height + view.text_to_layout(0)[1]
     nb_rows = int(pixel_height / pixel_per_line)
     if nb_rows < 1:
         nb_rows = 1
