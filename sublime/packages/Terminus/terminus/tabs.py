@@ -16,13 +16,17 @@ import time
 import sublime
 import sublime_plugin
 
-from .const import EXEC_PANEL
+from .const import DEFAULT_PANEL, EXEC_PANEL
 from .terminal import Terminal
 
 
 ORDER_KEY = "terminus_view.tab_order"
 NAME_KEY = "terminus_view.tab_name"
 NUMBER_KEY = "terminus_view.tab_number"
+# on a panel that has not been shown yet: the height it is to come out at
+OPEN_HEIGHT_KEY = "terminus_view.open_height"
+# on the window: the height its terminals were last seen at
+HEIGHT_KEY = "terminus_panel_height"
 
 # the longest a name is drawn before it is cut, and the shortest it is cut to when the row is full
 NAME_MAX = 28
@@ -48,8 +52,10 @@ def create_panel(window, panel_name, like=None):
     this one replaces (a reset destroys the panel and makes it again), whose place in the row
     and name carry over.
     """
+    tabbed = panel_name != EXEC_PANEL and tab_strip_enabled()
+    height = height_wanted(window, like) if tabbed else None
     view = window.create_output_panel(panel_name)
-    if panel_name == EXEC_PANEL or not sublime.load_settings("Terminus.sublime-settings").get("panel_tab_strip", True):
+    if not tabbed:
         return view
 
     # the lowest number no other terminal of the window has: closing "Terminal 2" frees the 2
@@ -64,7 +70,135 @@ def create_panel(window, panel_name, like=None):
         for key in (ORDER_KEY, NAME_KEY, NUMBER_KEY):
             if old.get(key) is not None:
                 settings.set(key, old.get(key))
+    if height:
+        settings.set(OPEN_HEIGHT_KEY, height)
     return view
+
+
+def tab_strip_enabled():
+    return bool(sublime.load_settings("Terminus.sublime-settings").get("panel_tab_strip", True))
+
+
+# -- height ------------------------------------------------------------------------------------
+#
+# Every terminal is a panel of its own and Sublime keeps a height for each panel, so left alone
+# the tabs are as many heights as there are terminals. There is nothing to set the height of a
+# panel with. Sublime sizes a panel once, the first time it is shown: `PANEL_LINES` lines of
+# the view's font and `PANEL_EXTRA` pixels, unless a height is saved in the workspace under the
+# panel's name (the one it was last dragged to), which it then gets back whatever its font is
+# (measured, not documented). So a new terminal is given a name that has no other height saved
+# (`panel_name_for`) and is shown for the first time with lines as tall as it takes to come
+# out at the height the other terminals have (`show`). A line is a whole number of pixels, so
+# the height is matched to within `PANEL_LINES / 2` pixels. A terminal that is already open
+# cannot be made to follow when the edge of another one is dragged.
+PANEL_LINES = 6
+PANEL_EXTRA = 6
+# the font a panel is sized with: small, so that any height can be made up with line padding
+SIZING_FONT = 7
+# how close a height has to be to the one wanted to be taken for it
+HEIGHT_TOLERANCE = PANEL_LINES / 2 + 1
+# names tried before settling for one with another height
+NAME_ATTEMPTS = 40
+
+
+def height_of(view):
+    try:
+        height = view.viewport_extent()[1]
+    except Exception:
+        return None
+    return height if isinstance(height, (int, float)) and height > 0 else None
+
+
+def height_wanted(window, like=None):
+    """The height a new terminal should have: that of the one showing, or of any other
+
+    With no terminal open it is the height they were last seen at. `like` is the view a new
+    one replaces.
+    """
+    height = height_of(like) if like else None
+    if height:
+        return height
+    items = panels(window)
+    active = window.active_panel() or ""
+    for name, view in items:
+        if active == "output." + name and height_of(view):
+            return height_of(view)
+    for _, view in reversed(items):
+        if height_of(view):
+            return height_of(view)
+    saved = window.settings().get(HEIGHT_KEY)
+    return saved if isinstance(saved, (int, float)) and saved > 0 else None
+
+
+def panel_name_for(window):
+    """A free name for a new terminal, whose panel will come out at the height of the others
+
+    Each name is tried with a throwaway panel, shown and destroyed on the spot. It either comes
+    out at the height of a panel never seen before (nothing is saved under the name, and `show`
+    can give it any height) or at a saved one, which only does if it is the height wanted.
+    """
+    wanted = height_wanted(window) if tab_strip_enabled() else None
+    first_free = chosen = None
+    previous = window.active_panel()
+    shown = False
+    index = 1
+    for _ in range(NAME_ATTEMPTS):
+        candidate = DEFAULT_PANEL if index == 1 else "{} {:d}".format(DEFAULT_PANEL, index)
+        index += 1
+        if window.find_output_panel(candidate):
+            continue
+        first_free = first_free or candidate
+        if not wanted:
+            # the first terminal: whatever height its name remembers is the one to keep
+            break
+        view = window.create_output_panel(candidate, True)
+        view.settings().set("font_size", SIZING_FONT)
+        fresh = view.line_height()
+        window.run_command("show_panel", {"panel": "output." + candidate})
+        shown = True
+        height = height_of(view)
+        window.destroy_output_panel(candidate)
+        if not fresh or not height:
+            # nothing to measure with: the name is as good as any
+            chosen = candidate
+            break
+        if abs(height - (PANEL_LINES * fresh + PANEL_EXTRA)) <= 1 or abs(height - wanted) <= HEIGHT_TOLERANCE:
+            chosen = candidate
+            break
+    if shown:
+        if previous:
+            window.run_command("show_panel", {"panel": previous})
+        else:
+            window.run_command("hide_panel")
+    return chosen or first_free or DEFAULT_PANEL
+
+
+def show(window, view, panel_name):
+    """Shows the panel of a terminal; the first time, at the height the other terminals have
+
+    The font and the padding set here are only there for the moment the panel is sized.
+    """
+    settings = view.settings()
+    wanted = settings.get(OPEN_HEIGHT_KEY)
+    settings.erase(OPEN_HEIGHT_KEY)
+    if not wanted:
+        window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
+        return
+    keys = ("font_size", "line_padding_top", "line_padding_bottom")
+    before = {key: settings.get(key) for key in keys}
+    try:
+        settings.set("font_size", SIZING_FONT)
+        settings.set("line_padding_top", 0)
+        settings.set("line_padding_bottom", 0)
+        line = round((wanted - PANEL_EXTRA) / PANEL_LINES)
+        settings.set("line_padding_top", max(0, int(line - view.line_height())))
+        window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
+    finally:
+        for key, value in before.items():
+            if value is None:
+                settings.erase(key)
+            else:
+                settings.set(key, value)
 
 
 def order_of(window, panel_name):
@@ -147,7 +281,15 @@ class Metrics:
         self.height = round(self.font * 2.5)
         self.icon = round(self.font * 1.15)
         self.gap = self.char                    # every gap along the row is one space
-        self.width = max(0, int(view.viewport_extent()[0] - 2 * view.em_width()))
+        # the band runs the whole width of the panel; what is drawn on it stops short of the
+        # right edge, which also takes up what the widths worked out here are off by
+        self.width = max(0, int(view.viewport_extent()[0]))
+        self.left = round(self.char / 2)
+        self.slack = round(2 * self.char) + 8
+        # the room above and under the tabs, and the line between the band and the output
+        self.pad = max(3, round(self.font * 0.3))
+        self.border = 2
+        self.strip = self.height + 2 * self.pad + self.border
 
     def tab(self, name, active):
         # a space, the icon, a space, the name and two spaces; or one and the cross and one
@@ -171,11 +313,12 @@ def row(view, panel_name, items, metrics):
     fixed = 3 * m.button() + 6
     limit = NAME_MAX
     shown = [cut(name, limit) for name in names]
-    while limit > NAME_MIN and fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items)) > m.width:
+    room = m.width - m.left - m.slack
+    while limit > NAME_MIN and fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items)) > room:
         limit -= 1
         shown = [cut(name, limit) for name in names]
     used = fixed + sum(m.tab(n, p == panel_name) for n, (p, _) in zip(shown, items))
-    spacer = max(0, int(m.width - used))
+    spacer = max(0, int(m.width - m.left - m.slack - used))
 
     def img(name, cls="icon"):
         return '<img class="{}" src="{}">'.format(cls, image(variant, name))
@@ -207,11 +350,16 @@ def row(view, panel_name, items, metrics):
         html.escape(panel_name, quote=True), img("trash"), gap=gap))
 
     line = "color(var(--foreground) alpha(0.14))"
+    # the band is a shade off the output above it, under a line that is plain to see: what
+    # the input strip of a panel looks like, which is where the tabs were drawn before
+    band = "color(var(--foreground) alpha({}))".format(0.10 if dark else 0.07)
+    edge = "color(var(--foreground) alpha({}))".format(0.30 if dark else 0.26)
     top = max(0, round((m.height - m.font * 1.35) / 2) - 1)
     css = """
         html, body {{ margin: 0; padding: 0; }}
         body {{ font-size: {font}px; {face} }}
-        .row {{ width: {width}px; height: {height}px; border-top: 1px solid {line}; }}
+        .row {{ width: {width}px; height: {height}px; padding: {pad}px 0 {pad}px {left}px;
+                background-color: {band}; border-top: {border}px solid {edge}; }}
         a {{ text-decoration: none; color: color(var(--foreground) alpha(0.55)); }}
         .tab {{ display: inline-block; padding: {top}px 0 {top}px 0; }}
         .on {{ display: inline-block; background-color: color(var(--foreground) alpha({on})); color: var(--foreground); }}
@@ -222,7 +370,8 @@ def row(view, panel_name, items, metrics):
         .icon {{ width: {icon}px; height: {icon}px; }}
     """.format(
         font=m.font, face='font-family: "{}";'.format(m.font_face) if m.font_face else "",
-        width=m.width, height=m.height - 1, top=top, icon=m.icon,
+        width=m.width - m.left, height=m.height, pad=m.pad, left=m.left, border=m.border,
+        band=band, edge=edge, top=top, icon=m.icon,
         line=line, on=0.22 if dark else 0.17)
     return '<body id="terminus-tabs"><style>{}</style><div class="row">{}</div></body>'.format(css, "".join(parts))
 
@@ -239,7 +388,7 @@ def draw(window, view, panel_name, items):
         view.erase_phantoms("terminus_tabs")
         phantoms = _phantoms[view.id()] = sublime.PhantomSet(view, "terminus_tabs")
     old = _footers.get(view.id())
-    height = metrics.height + BLOCK_PADDING
+    height = metrics.strip + BLOCK_PADDING
     _footers[view.id()] = (content, lambda href: navigate(window, href), height, old[3] if old else 0)
     _signatures[view.id()] = signature(view)
     view.settings().set("terminus_view.tab_strip_height", height)
@@ -351,6 +500,10 @@ def poll():
                 refresh(window)
             else:
                 place_footer(view)
+            # kept on the window, so the next terminal matches after the last one is closed
+            height = height_of(view)
+            if height and window.settings().get(HEIGHT_KEY) != height:
+                window.settings().set(HEIGHT_KEY, height)
     if visible:
         sublime.set_timeout(poll, 100)
     elif any(panels(window) for window in sublime.windows()):

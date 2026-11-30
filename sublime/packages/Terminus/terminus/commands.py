@@ -209,7 +209,7 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
 
         if not view:
             if not panel_name:
-                panel_name = available_panel_name(window, DEFAULT_PANEL)
+                panel_name = tabs.panel_name_for(window)
 
             if show_in_panel:
                 view = tabs.create_panel(window, panel_name)
@@ -250,7 +250,7 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
             })
 
         if show_in_panel:
-            window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
+            tabs.show(window, view, panel_name)
 
         if focus:
             window.focus_view(view)
@@ -666,7 +666,7 @@ class TerminusResetCommand(sublime_plugin.TextCommand):
                     def run_attach():
                         new_view.run_command("terminus_initialize_view", args)
                         terminal.attach_view(new_view)
-                        window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
+                        tabs.show(window, new_view, panel_name)
                         window.focus_view(new_view)
                         tabs.refresh(window)
                 else:
@@ -805,7 +805,7 @@ class TerminusMinimizeCommand(sublime_plugin.TextCommand):
                 else:
                     panel_name = terminal.panel_name
                     if not panel_name:
-                        panel_name = available_panel_name(window, DEFAULT_PANEL)
+                        panel_name = tabs.panel_name_for(window)
 
                 new_view = tabs.create_panel(window, panel_name)
 
@@ -815,7 +815,7 @@ class TerminusMinimizeCommand(sublime_plugin.TextCommand):
                     new_view.run_command("terminus_initialize_view", {"panel_name": panel_name})
                     new_view.run_command(
                         "terminus_insert", {"point": 0, "character": all_text})
-                    window.run_command("show_panel", {"panel": "output.{}".format(panel_name)})
+                    tabs.show(window, new_view, panel_name)
                     window.focus_view(new_view)
                     terminal.attach_view(new_view, offset)
                     tabs.refresh(window)
