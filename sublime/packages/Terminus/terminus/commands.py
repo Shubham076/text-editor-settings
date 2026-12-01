@@ -9,7 +9,7 @@ import logging
 from .clipboard import g_clipboard_history
 from .const import DEFAULT_PANEL, DEFAULT_TITLE, EXEC_PANEL, CONTINUATION
 from .key import get_key_code
-from .json_logs import mode_of
+from .log_formatting import mode_of
 from .recency import RecencyManager
 from . import tabs
 from .terminal import Terminal
@@ -54,7 +54,7 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
             reactivable=True,
             timeit=False,
             paths=[],
-            json_logs=None,
+            log_formatting=None,
     ):
         config = None
 
@@ -217,13 +217,13 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
             else:
                 view = window.new_file(syntax="Terminus View.sublime-syntax")
 
-        # How a line that is a json object (a structured log) is shown, see `json_logs.py`.
-        # Whoever opens the terminal says so with the `json_logs` argument (the Debugger passes
-        # its own setting), then the shell config, then the `json_logs` setting.
-        json_logs = mode_of(
-            json_logs,
-            config.get("json_logs") if config else None,
-            sublime.load_settings("Terminus.sublime-settings").get("json_logs"))
+        # How the lines that are logs are shown, see `log_formatting.py`.
+        # Whoever opens the terminal says so with the `log_formatting` argument (the Debugger
+        # passes its own setting), then the shell config, then the `log_formatting` setting.
+        log_formatting = mode_of(
+            log_formatting,
+            config.get("log_formatting") if config else None,
+            sublime.load_settings("Terminus.sublime-settings").get("log_formatting"))
 
         # pre_window_hooks
         for hook in pre_window_hooks:
@@ -247,7 +247,7 @@ class TerminusOpenCommand(sublime_plugin.WindowCommand):
                 "file_regex": file_regex,
                 "line_regex": line_regex,
                 "view_settings": view_settings,
-                "json_logs": json_logs,
+                "log_formatting": log_formatting,
             })
 
         if show_in_panel:
@@ -617,8 +617,9 @@ class TerminusActivateCommand(sublime_plugin.TextCommand):
             auto_close=kwargs["auto_close"],
             cancellable=kwargs["cancellable"],
             timeit=kwargs["timeit"],
-            # a terminal restored from before the argument existed has none
-            json_logs=kwargs.get("json_logs")
+            # a terminal restored from before the argument existed has none, or has it by
+            # the name it had then
+            log_formatting=kwargs.get("log_formatting", kwargs.get("json_logs"))
         )
         recency_manager = RecencyManager.from_view(view)
         if recency_manager:

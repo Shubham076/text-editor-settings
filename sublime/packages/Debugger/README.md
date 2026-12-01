@@ -80,6 +80,7 @@ This project comes with some pre-configured debuggers (They can be installed usi
 
   - `envFile`: a path, or a list of paths, to dotenv files whose variables are laid under `env` for every adapter. What `env` sets wins, a later file wins over an earlier one, and a relative path is looked for from `cwd` or else the project folder.
   - `log`: `{"file": "${project_path}/logs/api.log", "append": false}` also saves what the program prints, stdout and stderr together, to a file. The file is started again on every run unless `append` is true, a relative path is looked for from `cwd` or else the project folder, and its folder is created. It works for the Console tab and for a Terminus terminal (`"console": "external"`), not for the terminal of the system.
+  - `log_formatting`: `"normal"`, `"compact"`, `"fields"` or `"pretty"`, how the logs the program prints are shown; without it the `log_formatting` of `console` in the settings decides. All but `"normal"` work on json, on csv and tsv (the first line of the output being the names), on `key=value` lines and on text that starts with a time or a level. It works for the Console tab and for a Terminus terminal (`"console": "external"`).
   - `${environment:NAME}` is a value of the selected environment. Environments are defined beside the configurations, and one is selected at a time, on the bar next to the configuration or with `Debugger: Select Environment`. The selection is remembered with the project:
     ```
     "debugger_environments": {

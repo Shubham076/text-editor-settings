@@ -49,9 +49,9 @@ class SettingsTests(unittest.TestCase):
 		self.settings = self.module.Settings
 
 	def test_a_setting_of_a_group_is_read_from_its_object(self):
-		self.stored['console'] = {'font_size': 17, 'json_logs': 'compact'}
+		self.stored['console'] = {'font_size': 17, 'log_formatting': 'compact'}
 		self.assertEqual(self.settings.console_font_size, 17)
-		self.assertEqual(self.settings.json_logs, 'compact')
+		self.assertEqual(self.settings.log_formatting, 'compact')
 
 	def test_the_keys_a_user_left_out_of_a_group_keep_their_defaults(self):
 		# the user's object replaces the package's whole object, it is not merged into it
@@ -74,8 +74,8 @@ class SettingsTests(unittest.TestCase):
 
 	def test_setting_one_key_keeps_the_rest_of_its_object(self):
 		self.stored['console'] = {'font_size': 17}
-		self.settings.json_logs = 'pretty'
-		self.assertEqual(self.stored['console'], {'font_size': 17, 'json_logs': 'pretty'})
+		self.settings.log_formatting = 'pretty'
+		self.assertEqual(self.stored['console'], {'font_size': 17, 'log_formatting': 'pretty'})
 
 	def test_a_setting_outside_any_group_is_a_key_of_its_own(self):
 		self.assertIs(self.settings.session_panels, True)
@@ -113,7 +113,7 @@ class SettingsTests(unittest.TestCase):
 		schema = self.module.settings_schema()
 		console = schema['properties']['console']
 		self.assertEqual(console['type'], 'object')
-		self.assertEqual(console['properties']['json_logs']['type'], 'string')
+		self.assertEqual(console['properties']['log_formatting']['type'], 'string')
 		self.assertEqual(schema['properties']['session_panels']['type'], 'boolean')
 
 

@@ -40,9 +40,9 @@ class ConsoleBatchingTests(unittest.TestCase):
 		class OutputPanel: ...
 		class Console: ...
 
-		json_logs = load_module('_console_batch_test.modules.json_logs', ROOT / 'modules/json_logs.py', {})
+		log_formatting = load_module('_console_batch_test.modules.log_formatting', ROOT / 'modules/log_formatting.py', {})
 		dependencies = {
-			'_console_batch_test.modules.json_logs': json_logs,
+			'_console_batch_test.modules.log_formatting': log_formatting,
 			'_console_batch_test': package,
 			'_console_batch_test.modules': modules,
 			'_console_batch_test.modules.views': views,
@@ -173,17 +173,17 @@ class ConsoleBatchingTests(unittest.TestCase):
 		callback()
 		self.console._write.assert_not_called()
 
-	def json_logs(self, mode):
+	def log_formatting(self, mode):
 		settings = self.module.Settings
-		settings.json_logs = mode
-		self.addCleanup(lambda: delattr(settings, 'json_logs'))
+		settings.log_formatting = mode
+		self.addCleanup(lambda: delattr(settings, 'log_formatting'))
 
 	def written(self):
 		self.console.flush_program_output()
 		return [(call.args[0], call.args[1]) for call in self.console._write.call_args_list]
 
-	def test_a_json_log_is_formatted_and_takes_its_own_colours_even_on_stderr(self):
-		self.json_logs('compact')
+	def test_a_log_is_formatted_and_takes_its_own_colours_even_on_stderr(self):
+		self.log_formatting('compact')
 		self.console.program_output(None, self.output('boom\n{"level":"info","msg":"listening","port":3000}\n', 'stderr'))
 		(plain, plain_color), (log, log_color) = self.written()
 		self.assertEqual((plain, plain_color), ('boom\n', 'red'))
@@ -191,26 +191,26 @@ class ConsoleBatchingTests(unittest.TestCase):
 		self.assertIn('listening', log)
 		self.assertNotIn('{', log)
 
-	def test_a_configuration_can_show_json_logs_its_own_way_or_not_at_all(self):
-		self.json_logs('compact')
-		session = types.SimpleNamespace(configuration={'json_logs': 'off'})
+	def test_a_configuration_can_show_log_formatting_its_own_way_or_not_at_all(self):
+		self.log_formatting('compact')
+		session = types.SimpleNamespace(configuration={'log_formatting': 'off'})
 		self.console.program_output(session, self.output('{"msg":"as it is"}\n'))
 		self.assertEqual(self.written(), [('{"msg":"as it is"}\n', 'foreground')])
 
-	def test_the_start_of_a_json_log_waits_for_its_end_and_is_shown_as_it_is_when_none_comes(self):
-		self.json_logs('compact')
+	def test_the_start_of_a_log_waits_for_its_end_and_is_shown_as_it_is_when_none_comes(self):
+		self.log_formatting('compact')
 		self.console.program_output(None, self.output('{"msg":"he'))
 		self.assertEqual(self.written(), [])
 		self.console.program_output(None, self.output('llo"}\n{ waiting'))
 		self.assertEqual(self.written(), [('hello\n', 'foreground')])
 		# the timer of the piece still held
-		callback, delay = [item for item in self.scheduled if item[1] == self.module.JSON_LOG_PARTIAL_DELAY_MS][-1]
+		callback, delay = [item for item in self.scheduled if item[1] == self.module.LOG_PARTIAL_DELAY_MS][-1]
 		callback()
 		self.assertEqual(self.written()[-1], ('{ waiting', 'foreground'))
 
 	def test_what_the_adapters_process_printed_is_formatted_too(self):
 		# delve: the program's output is the output of the adapter's process, not output events
-		self.json_logs('compact')
+		self.log_formatting('compact')
 		self.console.protocol = Mock()
 		self.console.session = None
 		self.console.debugger = types.SimpleNamespace(session_panels=None)

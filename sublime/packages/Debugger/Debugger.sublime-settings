@@ -58,11 +58,12 @@
 		// Controls the minimum height of the debugger output panels in lines
 		"minimum_height": 20,
 
-		// How a line of output that is a json object (a structured log) is shown, in the console and in
-		// the terminals the debugger opens. "compact": one line, `10:32:01 INFO message key=value`.
-		// "fields": the message, then a line for each field. "pretty": the json, indented. "off" (the default): as
-		// it was printed. A configuration or a task can set its own with a `json_logs` key.
-		"json_logs": "off",
+		// How the logs a program prints are shown, in the console and in the terminals the debugger opens.
+		// "normal" (the default): as they were printed. "compact": one line, `10:32:01 INFO message key=value`.
+		// "fields": the message, then a line for each field. "pretty": the log as json, indented. All but "normal"
+		// work on json, csv and tsv, `key=value` lines and text that starts with a time or a level.
+		// A configuration or a task can set its own with a `log_formatting` key.
+		"log_formatting": "normal",
 
 		// Limits the number of lines allowed in the console before lines are removed
 		"scrollback_limit": 2000,

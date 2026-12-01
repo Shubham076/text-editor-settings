@@ -17,7 +17,7 @@ from .watch import Watch
 
 from . import console_mode
 from . import env_file
-from . import json_logs
+from . import log_formatting
 from . import log_file
 from .terminal_log import TerminalLog
 from . import project_buttons
@@ -25,7 +25,7 @@ from . import test_buttons
 from .output_panel_console import ConsoleOutputPanel
 from .session_panels import SessionPanelsRegistry
 from .output_panel_callstack import CallstackOutputPanel, BreakpointsOutputPanel, WatchOutputPanel
-from .output_panel_terminus import TerminusOutputPanel, terminal_columns, terminus_formats_json_logs
+from .output_panel_terminus import TerminusOutputPanel, terminal_columns, terminus_formats_logs
 from .output_panel import OutputPanel
 
 from .memory_view import MemoryView
@@ -888,9 +888,9 @@ class Debugger(core.Dispose, dap.Debugger):
 					raise dap.Error('unreachable')
 
 			else:
-				# json logs read in the tab as they do in the console: the configuration's own way, or the setting
-				mode = json_logs.mode_of(session.configuration.get('json_logs'), Settings.json_logs) if terminus_formats_json_logs() else None
-				terminal = ExternalTerminalTerminus(title, cwd, commands, env, json_logs=mode)
+				# logs read in the tab as they do in the console: the configuration's own way, or the setting
+				mode = log_formatting.mode_of(session.configuration.get('log_formatting'), Settings.log_formatting) if terminus_formats_logs() else None
+				terminal = ExternalTerminalTerminus(title, cwd, commands, env, log_formatting=mode)
 
 			if log := self.log_of(session):
 				if isinstance(terminal, ExternalTerminalTerminus):
@@ -915,8 +915,8 @@ class Debugger(core.Dispose, dap.Debugger):
 						'working_dir': request.cwd,
 						'cmd': request.args,
 						'env': request.env,
-						# the configuration's own way of showing json logs, as its console has it
-						**({'json_logs': session.configuration['json_logs']} if 'json_logs' in session.configuration else {}),
+						# the configuration's own way of showing logs, as its console has it
+						**({'log_formatting': session.configuration['log_formatting']} if 'log_formatting' in session.configuration else {}),
 					}
 				).Expanded({}, allow_cmd=True),
 				show_panel=False,

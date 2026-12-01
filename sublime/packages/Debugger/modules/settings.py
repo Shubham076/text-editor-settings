@@ -333,14 +333,15 @@ class Settings:
 		Controls the minimum height of the debugger output panels in lines
 		""",
 	)
-	json_logs = Setting[str](
-		key='console.json_logs',
-		default='off',
+	log_formatting = Setting[str](
+		key='console.log_formatting',
+		default='normal',
 		description="""
-		How a line of output that is a json object (a structured log) is shown, in the console and in
-		the terminals the debugger opens. "compact": one line, `10:32:01 INFO message key=value`.
-		"fields": the message, then a line for each field. "pretty": the json, indented. "off" (the default): as
-		it was printed. A configuration or a task can set its own with a `json_logs` key.
+		How the logs a program prints are shown, in the console and in the terminals the debugger opens.
+		"normal" (the default): as they were printed. "compact": one line, `10:32:01 INFO message key=value`.
+		"fields": the message, then a line for each field. "pretty": the log as json, indented. All but "normal"
+		work on json, csv and tsv, `key=value` lines and text that starts with a time or a level.
+		A configuration or a task can set its own with a `log_formatting` key.
 		""",
 	)
 	console_scrollback_limit = Setting[int](

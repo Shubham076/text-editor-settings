@@ -1,4 +1,4 @@
-'''Logs a program prints as json, one object a line, made readable
+'''Logs a program prints, made readable: `log_formatting`
 
 	{"level":"info","ts":"2026-11-26T10:32:01.123Z","msg":"request completed","status":200}
 
@@ -6,12 +6,23 @@ reads, in the `compact` mode, as
 
 	10:32:01.123 INFO  request completed  status=200
 
-This file is the same in the Debugger (`modules/json_logs.py`) and in Terminus
-(`terminus/json_logs.py`): neither package needs the other, so each has a copy, and a test of the
-Debugger fails when the two differ. It imports nothing of Sublime's.
+	normal    as the program printed it
+	compact   a line a log: the time, the level, the message, then `key=value`
+	fields    the time, level and message, then a line for each field
+	pretty    the log as json, indented
 
-Only a whole line that parses as a json object is touched, with a real parser: quotes, braces and
-escapes inside a value are the parser's business. Everything else is passed on as it came.
+Every mode but `normal` works on every kind of line that is a log: a json object, a row of a csv
+or tsv (the first line of the output being the names), a line of `key=value` pairs, and a line of
+text that starts with a time or a level (`2026-11-26 10:32:01,123 INFO [api] started`), of which
+the time, the level and the service in front are taken and the rest is the message. Anything else
+is passed on as it came.
+
+This file is the same in the Debugger (`modules/log_formatting.py`) and in Terminus
+(`terminus/log_formatting.py`): neither package needs the other, so each has a copy, and a test of
+the Debugger fails when the two differ. It imports nothing of Sublime's.
+
+A json object is read with a real parser: quotes, braces and escapes inside a value are the
+parser's business.
 
 What comes out is coloured with the eight plain ansi colours and nothing else, which both a
 terminal and the Debugger's console understand. A value is text of the program, not of the
@@ -19,11 +30,15 @@ terminal: a control character in it (an escape that would start a colour, or mov
 written out as its `\\uXXXX`, never sent.
 '''
 
+import csv
+from collections import OrderedDict
 import json
 import re
 import time
 
-MODES = ('off', 'compact', 'fields', 'pretty')
+MODES = ('normal', 'compact', 'fields', 'pretty')
+# what the modes were called when only json was formatted (`json_logs`)
+FORMER = {'off': 'normal'}
 
 TIME_KEYS = ('ts', 'time', 'timestamp', '@timestamp', 't', 'asctime')
 LEVEL_KEYS = ('level', 'lvl', 'severity', 'levelname', 'loglevel', 'log.level')
@@ -62,12 +77,34 @@ CANDIDATE = re.compile(r'^(\s*)' + SGR + r'(\{.*\})' + SGR + r'\s*$', re.DOTALL)
 OPENING = re.compile(r'^\s*' + SGR + r'\{')
 # the full screen of an editor or a pager: lines are placed there, not printed
 ALTERNATE_SCREEN = re.compile(r'\x1b\[\?(?:1049|1047|47)([hl])')
-ISO_TIME = re.compile(r'^\d{4}-\d\d-\d\d[T ](\d\d:\d\d:\d\d)(?:[.,](\d+))?')
+ISO_TIME = re.compile(r'^(?:\d{4}[-/]\d\d[-/]\d\d[T ]|[A-Z][a-z]{2} [ \d]\d )?(\d\d:\d\d:\d\d)(?:[.,](\d+))?')
 # what must not reach a terminal or a view as itself: the control characters, the invisible
 # characters (the console's colour markers are zero-width spaces), and the ones that reorder text
 UNSAFE = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]')
 UNSAFE_INLINE = re.compile('[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]')
 SHORT_ESCAPES = {'\n': '\\n', '\r': '\\r', '\t': '\\t'}
+
+# a colour, and nothing else a terminal is told
+COLOUR = re.compile(r'\x1b\[[0-9;]*m')
+# what makes a line more than its text: the rest of the escapes, a return in the middle, a backspace
+NOT_A_LINE = re.compile('[\x1b\r\x08]')
+SPACE = re.compile(r'\s*')
+NUMERIC = re.compile(r'^-?\d+(?:\.\d+)?$')
+PAIR = re.compile(r'([A-Za-z_@][\w.\-@/]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)(?:\s+|$)')
+STAMP = r'(?:\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d)'
+LEVEL_WORDS = ('TRACE', 'DEBUG', 'INFO', 'NOTICE', 'WARNING', 'WARN', 'ERROR', 'ERR', 'FATAL', 'CRITICAL', 'CRIT', 'PANIC')
+LEVEL_WORD = '(?:' + '|'.join(LEVEL_WORDS) + ')'
+# the start of a line that may yet be a time, or a level
+PARTIAL_TIME = re.compile(r'^\[?\d[\d\-/:T., ]{0,28}$')
+PARTIAL_WORD = re.compile(r'^\[?\s*([A-Za-z]{1,8})$')
+TEXT_TIME = re.compile(r'\[?(' + STAMP + r')\]?(?=[\s:|\-]|$)')
+TEXT_LEVEL = re.compile(r'(?:\[\s*(' + LEVEL_WORD + r')\s*\]|(' + LEVEL_WORD + r')(?=[\s:|\-]|$))', re.IGNORECASE)
+NAME_THEN_LEVEL = re.compile(r'([A-Za-z_][\w.\-/]{0,39})\s+(?:[-|]\s+)?\[?(' + LEVEL_WORD + r')\]?(?=[\s:|\-]|$)')
+# `[api]`, or `api:` and `com.example.Api:`; a word with a capital and a colon is how a sentence starts
+TEXT_SERVICE = re.compile(r'(?:\[([^\[\]]{1,40})\]|((?:[a-z_][\w\-/]{0,39}|[A-Za-z_][\w\-/]*(?:\.[\w\-/]+)+)):(?=\s|$))')
+# what is between the parts in front of a line: blanks, and a ` - `, ` | ` or `:`
+BETWEEN = re.compile(r'\s*(?:(?:[-|]+(?=\s)|:)\s*)?')
+COLUMN_NAME = re.compile(r'^[A-Za-z_@#][\w.@#\-/()%]*(?: [\w.@#\-/()%]+)*$')
 
 
 class Number(str):
@@ -236,7 +273,7 @@ def compact(record, colors, newline):
 	return newline.join([line] + blocks if line else blocks)
 
 
-def fields(record, colors, newline):
+def fields_mode(record, colors, newline):
 	'''The headline, and under it a line a field, the values in a column'''
 	lines = [headline(record, colors)]
 	names = [key_text(key) for key in record]
@@ -271,56 +308,220 @@ def dumps(text):
 	return escape(json.dumps(text, ensure_ascii=False))
 
 
-def format_line(line, mode='compact', colors=True, newline='\n'):
-	'''`line` (without its line ending) formatted, or `None` when it is not a json object or `mode` is off'''
-	if mode not in MODES or mode == 'off':
+class Record:
+	'''A line that is a log: its fields in the order it has them, and the line itself
+
+	`kind` is `json`, `delimited` (a row of a csv or tsv), `pairs` (`key=value`) or `text`.
+	'''
+	__slots__ = ('kind', 'fields', 'lead', 'raw')
+
+	def __init__(self, kind, fields, raw, lead=''):
+		self.kind = kind
+		self.fields = fields
+		self.raw = raw
+		self.lead = lead
+
+
+def plain_of(line):
+	'''`line` without the colours a program gave it; `None` when it does more than colour (it moves the cursor, it rewrites itself)'''
+	text = COLOUR.sub('', line)
+	return None if NOT_A_LINE.search(text) else text
+
+
+def value_of(text):
+	'''A value read from text: a number is one, as it is in json'''
+	return Number(text) if NUMERIC.match(text) else text
+
+
+def parse_pairs(text):
+	'''The fields of a line that is nothing but `key=value` pairs (logfmt), two of them at least'''
+	body = text.strip()
+	fields = OrderedDict()
+	at = 0
+	while at < len(body):
+		match = PAIR.match(body, at)
+		if not match:
+			return None
+		value = match.group(2)
+		if value.startswith('"'):
+			try:
+				value = json.loads(value)
+			except ValueError:
+				value = value[1:-1]
+			if not isinstance(value, str):
+				return None
+		else:
+			value = value_of(value)
+		fields[match.group(1)] = value
+		at = match.end()
+	return fields if len(fields) >= 2 else None
+
+
+def parse_text(text):
+	'''The fields of a line of text that starts as a log does: `time`, `level`, `service`, `msg`
+
+	The time and the level may come either way round, in brackets or not, with ` - ` or ` | `
+	between; a service is a name in brackets or a name with a colon after the two. A line with
+	neither a time nor a level in front is not a log. What is left is the message, whatever is
+	in it: nothing of a line is dropped.
+	'''
+	found = {}
+	at = SPACE.match(text).end()
+	for _ in range(2):
+		match = 'time' not in found and TEXT_TIME.match(text, at)
+		if match:
+			found['time'] = match.group(1)
+			at = BETWEEN.match(text, match.end()).end()
+			continue
+		match = 'level' not in found and TEXT_LEVEL.match(text, at)
+		if match:
+			# `Error` at the start of a sentence is a word; a level is in capitals, in brackets,
+			# has a colon after it, or comes after the time
+			bare = match.group(2)
+			if bare and not (bare.isupper() or 'time' in found or text[match.end():match.end() + 1] == ':'):
+				break
+			found['level'] = match.group(1) or bare
+			at = BETWEEN.match(text, match.end()).end()
+			continue
+		break
+	if not found:
 		return None
-	record, lead = parse(line)
+	if 'level' not in found:
+		# `2026-11-26 10:32:01 - api - INFO - started`, the name before the level
+		match = NAME_THEN_LEVEL.match(text, at)
+		if match:
+			found['service'], found['level'] = match.group(1), match.group(2)
+			at = BETWEEN.match(text, match.end()).end()
+	if 'service' not in found:
+		match = TEXT_SERVICE.match(text, at)
+		if match:
+			found['service'] = (match.group(1) or match.group(2)).strip()
+			at = BETWEEN.match(text, match.end()).end()
+	fields = OrderedDict((name, found[name]) for name in ('time', 'level', 'service') if found.get(name))
+	message = text[at:].strip()
+	if message:
+		fields['msg'] = message
+	return fields
+
+
+def split(text, delimiter):
+	'''The values of a row of a csv or a tsv, a quoted one as what it says'''
+	try:
+		return next(csv.reader([text], delimiter=delimiter))
+	except (csv.Error, StopIteration):
+		return None
+
+
+def header_of(text):
+	'''(delimiter, names) when `text` is the first line of a csv or a tsv: the names of its columns
+
+	Names, and not a sentence with commas in it: each a short one that starts with a letter, none
+	twice, nothing blank around or between them. Two columns with a tab between are enough, a
+	comma is in too much else for less than three.
+	'''
+	for delimiter, least in (('\t', 2), (',', 3)):
+		if delimiter not in text:
+			continue
+		names = split(text, delimiter)
+		if names and len(names) >= least and len(set(names)) == len(names) and all(COLUMN_NAME.match(name) for name in names):
+			return delimiter, names
+	return None
+
+
+def record_of(line, header=None):
+	'''The log a line (without its line ending) is, or `None`; `header` is the (delimiter, names) of a csv'''
+	if len(line) > MAX_LINE:
+		return None
+	if '{' in line:
+		value, lead = parse(line)
+		if value is not None:
+			return Record('json', value, COLOUR.sub('', line).strip(), lead)
+	text = plain_of(line)
+	if text is None or not text.strip():
+		return None
+	if header:
+		values = split(text, header[0])
+		if values and len(values) == len(header[1]):
+			return Record('delimited', OrderedDict(zip(header[1], [value_of(value) for value in values])), text)
+	lead = SPACE.match(text).group()
+	found = parse_pairs(text)
+	if found is not None:
+		return Record('pairs', found, text.strip(), lead)
+	found = parse_text(text)
+	if found is not None:
+		return Record('text', found, text.strip(), lead)
+	return None
+
+
+def shown(fields, mode, colors, newline):
+	'''The fields of a log in one of the modes'''
+	if mode == 'pretty':
+		return pretty(fields, colors, newline)
+	return (compact if mode == 'compact' else fields_mode)(dict(fields), colors, newline)
+
+
+def format_line(line, mode='compact', colors=True, newline='\n'):
+	'''`line` (without its line ending) formatted, or `None` when it is not a log or `mode` does not format
+
+	A line on its own: a row of a csv needs the names the output started with, which are a
+	`Stream`'s to keep.
+	'''
+	if mode not in ('compact', 'fields', 'pretty'):
+		return None
+	record = record_of(line)
 	if record is None:
 		return None
 	try:
-		if mode == 'pretty':
-			text = pretty(record, colors, newline)
-		else:
-			text = (compact if mode == 'compact' else fields)(record, colors, newline)
+		text = shown(record.fields, mode, colors, newline)
 	except RecursionError:
 		return None
 	if not text:
 		return None
-	return lead + text.replace(newline, newline + lead) if lead else text
+	return record.lead + text.replace(newline, newline + record.lead) if record.lead else text
 
 
 def mode_of(*values):
-	'''The first of `values` that names a mode, `off` when none does: a task's own, then the setting'''
+	'''The first of `values` that names a mode, `normal` when none does: a task's own, then the setting'''
 	for value in values:
 		if value is True:
 			return 'compact'
 		if value is False:
-			return 'off'
+			return 'normal'
+		if isinstance(value, str) and value in FORMER:
+			return FORMER[value]
 		if isinstance(value, str) and value in MODES:
 			return value
-	return 'off'
+	return 'normal'
 
 
 class Stream:
-	'''Formats the json lines of output that arrives in pieces
+	'''Formats the logs in output that arrives in pieces
 
 	`feed` takes a piece and returns what can be shown of it by now, as (text, formatted) pairs.
-	A line is only known for json when it has ended, so a piece that opens with `{` and has no
-	newline yet is held back; `flush` gives it up as it is, for when the rest does not come (a
-	program that prints `{` and waits). Anything that cannot be the start of an object is passed
-	on at once, so a prompt, a progress bar or what is typed is never held.
+	A line is only known for a log when it has ended, so a piece that starts as one does (with a
+	`{`, with a time) and has no newline yet is held back; `flush` gives it up as it is, for when
+	the rest does not come (a program that prints `{` and waits). Anything else is passed on at
+	once, so a prompt, a progress bar or what is typed is never held, and the rest of a line
+	whose start was passed on is passed on as well.
+
+	The first line of the output may be the names of a csv or a tsv: it is shown as it came, and
+	the lines after it that have as many values are its rows.
 
 	With `terminal` the lines end in `\\r\\n` as they came, and nothing is touched while a full
 	screen program (an editor, a pager) has the alternate screen.
 	'''
 
 	def __init__(self, mode='compact', colors=True, terminal=False):
-		self.mode = mode if mode in MODES else 'off'
+		self.mode = mode_of(mode)
 		self.colors = colors
 		self.terminal = terminal
 		self.held = ''
 		self.alternate = False
+		# the start of the line that is arriving was passed on: its rest is not a line to look at
+		self.midline = False
+		# a line with something on it has been seen: only the first may be the names of a csv
+		self.started = False
+		self.header = None
 
 	@property
 	def pending(self):
@@ -330,7 +531,7 @@ class Stream:
 		return ''.join(piece for piece, _ in self.feed(text))
 
 	def feed(self, text):
-		if self.mode == 'off' or not text:
+		if self.mode == 'normal' or not text:
 			return [(text, False)] if text else []
 		out = []
 		if self.terminal:
@@ -338,6 +539,8 @@ class Stream:
 			for match in ALTERNATE_SCREEN.finditer(text):
 				self.lines(text[at:match.end()], out)
 				self.alternate = match.group(1) == 'h'
+				# the screen changed: where the line that was arriving is at is not known any more
+				self.midline = False
 				at = match.end()
 			self.lines(text[at:], out)
 		else:
@@ -346,6 +549,8 @@ class Stream:
 
 	def flush(self):
 		held, self.held = self.held, ''
+		if held and not held.endswith('\n'):
+			self.midline = True
 		return [(held, False)] if held else []
 
 	def lines(self, text, out):
@@ -365,14 +570,67 @@ class Stream:
 			ending = '\n'
 			if line.endswith('\r'):
 				line, ending = line[:-1], '\r\n'
-			formatted = format_line(line, self.mode, self.colors, ending) if '{' in line else None
-			out.append((line + ending, False) if formatted is None else (formatted + ending, True))
+			if self.midline:
+				self.midline = False
+				out.append((line + ending, False))
+			else:
+				self.line(line, ending, out)
 			start = end + 1
 		rest = text[start:]
-		if rest and len(rest) <= MAX_LINE and OPENING.match(rest):
+		if not rest:
+			return
+		if not self.midline and len(rest) <= MAX_LINE and self.may_be_a_log(rest):
 			self.held = rest
-		elif rest:
+		else:
 			out.append((rest, False))
+			# blanks are not yet the start of a line: what comes after them may still be a log
+			self.midline = self.midline or bool(rest.strip())
+
+	def may_be_a_log(self, rest):
+		'''Whether the start of a line is worth holding until its end
+
+		It opens an object, it has a time or a level in front, or a csv is being read. Output that
+		is not a terminal's is also held while it is still the start of a time or of a level, for
+		the line that arrives a few characters at a time; in a terminal that would hold back what
+		is typed.
+		'''
+		if OPENING.match(rest):
+			return True
+		plain = COLOUR.sub('', rest)
+		if NOT_A_LINE.search(plain):
+			return False
+		if self.header:
+			return True
+		plain = plain.lstrip()
+		if TEXT_TIME.match(plain) or TEXT_LEVEL.match(plain):
+			return True
+		if self.terminal:
+			return False
+		if PARTIAL_TIME.match(plain):
+			return True
+		word = PARTIAL_WORD.match(plain)
+		return bool(word) and any(level.startswith(word.group(1).upper()) for level in LEVEL_WORDS)
+
+	def line(self, line, ending, out):
+		'''A whole line: formatted when it is a log, as it came when it is not'''
+		if self.started or not line.strip():
+			record = record_of(line, self.header)
+		else:
+			self.started = True
+			record = record_of(line)
+			text = plain_of(line) if record is None else None
+			self.header = header_of(text) if text else None
+		formatted = self.formatted(record, ending) if record else None
+		out.append((line + ending, False) if formatted is None else (formatted + ending, True))
+
+	def formatted(self, record, newline):
+		try:
+			text = shown(record.fields, self.mode, self.colors, newline)
+		except RecursionError:
+			return None
+		if not text:
+			return None
+		return record.lead + text.replace(newline, newline + record.lead) if record.lead else text
 
 	@staticmethod
 	def merged(pieces):

@@ -19,7 +19,7 @@ from .variable_format import value_summary
 from .views.variable import VariableView
 
 from .ansi import ansi_colorize, stderr_runs
-from . import json_logs
+from . import log_formatting
 
 from .output_window_protocol import ProtocolConsoleWindow
 from .output_panel import OutputPanel
@@ -53,8 +53,8 @@ def marked(type: str, text: str) -> str:
 	return mark + ' ' + text
 # how many annotations (source locations, expandable values) the console keeps before the oldest go
 SCROLLBACK_ANNOTATION_LIMIT = 100
-# how long the start of a line that may be a json log waits for its end before it is shown as it is
-JSON_LOG_PARTIAL_DELAY_MS = 250
+# how long the start of a line that may be a log waits for its end before it is shown as it is
+LOG_PARTIAL_DELAY_MS = 250
 
 
 class ConsoleOutputPanel(OutputPanel, dap.Console):
@@ -183,7 +183,7 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		# each line. Collect only plain stream output for one UI frame; structured output keeps the
 		# existing immediate path below.
 		if event.output and type in ('stdout', 'stderr') and not event.group and not event.variablesReference and not event.source:
-			for output, formatted in self.json_log_pieces(session, type, event.output):
+			for output, formatted in self.log_pieces(session, type, event.output):
 				self.queue_stream_output(output, type, color, formatted)
 			return
 
@@ -227,7 +227,7 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 			self.start_indent()
 
 	def queue_stream_output(self, output: str, type: str, color: str, formatted: bool = False) -> None:
-		# a formatted json log brings its own colours, the level among them; all of it in the red of
+		# a formatted log brings its own colours, the level among them; all of it in the red of
 		# stderr, where many loggers write, would say that every line is an error
 		if formatted:
 			self.queue_program_output(output, 'foreground')
@@ -235,42 +235,42 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		for text, run_color in self.stderr_runs(output) if type == 'stderr' else [(output, color)]:
 			self.queue_program_output(text, run_color)
 
-	def json_log_mode(self, session: dap.Session | None) -> str:
-		'''How json logs are shown: what the configuration says (`"json_logs": "pretty"`), or else the setting'''
+	def log_mode(self, session: dap.Session | None) -> str:
+		'''How logs are shown: what the configuration says (`"log_formatting": "compact"`), or else the setting'''
 		configuration = getattr(session, 'configuration', None)
-		own = configuration.get('json_logs') if isinstance(configuration, dict) else None
-		return json_logs.mode_of(own, getattr(Settings, 'json_logs', None))
+		own = configuration.get('log_formatting') if isinstance(configuration, dict) else None
+		return log_formatting.mode_of(own, getattr(Settings, 'log_formatting', None))
 
-	def json_log_pieces(self, session: dap.Session | None, type: str, output: str) -> list[tuple[str, bool]]:
-		'''`output` as (text, formatted) pieces, the lines that are json logs formatted (`json_logs`)
+	def log_pieces(self, session: dap.Session | None, type: str, output: str) -> list[tuple[str, bool]]:
+		'''`output` as (text, formatted) pieces, the lines that are logs formatted (`log_formatting`)
 
 		An adapter sends output as it reads it, which is not always a line at a time, so each stream
-		has a `json_logs.Stream` that holds the start of a line that may be an object until its end
+		has a `log_formatting.Stream` that holds the start of a line that may be a log until its end
 		arrives. What it holds is shown as it is when the end does not come.
 		'''
-		mode = self.json_log_mode(session)
-		streams: dict[str, json_logs.Stream] | None = getattr(self, '_json_log_streams', None)
+		mode = self.log_mode(session)
+		streams: dict[str, log_formatting.Stream] | None = getattr(self, '_log_streams', None)
 		if streams is None:
-			streams = self._json_log_streams = {}
+			streams = self._log_streams = {}
 		stream = streams.get(type)
 		if not stream:
-			if mode == 'off':
+			if mode == 'normal':
 				return [(output, False)]
-			stream = streams[type] = json_logs.Stream(mode)
+			stream = streams[type] = log_formatting.Stream(mode)
 		# a change of the setting applies from the next line on; turned off, what is held goes out first
 		held = stream.flush() if mode != stream.mode else []
 		stream.mode = mode
 		pieces = held + stream.feed(output)
 		if stream.pending:
-			self._json_log_revision = revision = getattr(self, '_json_log_revision', 0) + 1
-			sublime.set_timeout(lambda: self.flush_json_log_partial(type, revision), JSON_LOG_PARTIAL_DELAY_MS)
+			self._log_revision = revision = getattr(self, '_log_revision', 0) + 1
+			sublime.set_timeout(lambda: self.flush_log_partial(type, revision), LOG_PARTIAL_DELAY_MS)
 		return pieces
 
-	def flush_json_log_partial(self, type: str, revision: int) -> None:
+	def flush_log_partial(self, type: str, revision: int) -> None:
 		# more output since: the line is still arriving, and that output asked again
-		if revision != getattr(self, '_json_log_revision', 0):
+		if revision != getattr(self, '_log_revision', 0):
 			return
-		stream = getattr(self, '_json_log_streams', {}).get(type)
+		stream = getattr(self, '_log_streams', {}).get(type)
 		for output, _ in stream.flush() if stream else []:
 			self.queue_stream_output(output, type, 'red' if type == 'stderr' else 'foreground')
 
@@ -480,9 +480,9 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 
 	def clear(self):
 		self.discard_program_output()
-		# the half of a line held back as a possible json log goes with the output
-		self._json_log_streams = {}
-		self._json_log_revision = getattr(self, '_json_log_revision', 0) + 1
+		# the half of a line held back as a possible log goes with the output
+		self._log_streams = {}
+		self._log_revision = getattr(self, '_log_revision', 0) + 1
 		self.indent = ''
 		self.forced_indent = ''
 
@@ -710,7 +710,7 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 			# delve's stdout and stderr and they are read here (`adapters/go.py`). So a json log
 			# is formatted on this way in as it is in `program_output`
 			self.protocol.log(type, value, source, session)
-			for output, formatted in self.json_log_pieces(session or getattr(self, 'session', None), type, str(value)):
+			for output, formatted in self.log_pieces(session or getattr(self, 'session', None), type, str(value)):
 				if formatted or type == 'stdout':
 					self.write(output, None)
 				else:
