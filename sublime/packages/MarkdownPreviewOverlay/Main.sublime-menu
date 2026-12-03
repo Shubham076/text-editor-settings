@@ -1,0 +1,41 @@
+[
+    {
+        "caption": "Preferences",
+        "mnemonic": "n",
+        "id": "preferences",
+        "children": [
+            {
+                "caption": "Package Settings",
+                "mnemonic": "P",
+                "id": "package-settings",
+                "children": [
+                    {
+                        "caption": "MarkdownPreviewOverlay",
+                        "children": [
+                            {
+                                "caption": "Settings",
+                                "command": "edit_settings",
+                                "args": {
+                                    "base_file": "${packages}/MarkdownPreviewOverlay/MarkdownPreviewOverlay.sublime-settings",
+                                    "default": "{\n\t\"show_preview_button\": true\n}\n"
+                                }
+                            },
+                            {
+                                "caption": "-"
+                            },
+                            {
+                                "caption": "Key Bindings",
+                                "command": "edit_settings",
+                                "args": {
+                                    "base_file": "${packages}/MarkdownPreviewOverlay/Default.sublime-keymap.example",
+                                    "user_file": "${packages}/User/Default (${platform}).sublime-keymap",
+                                    "default": "[\n\t{\n\t\t\"keys\": [\"primary+alt+r\"],\n\t\t\"command\": \"markdown_preview_overlay_toggle\",\n\t\t\"context\": [\n\t\t\t{\n\t\t\t\t\"key\": \"setting.is_widget\",\n\t\t\t\t\"operand\": false\n\t\t\t}\n\t\t]\n\t}\n]\n"
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+]

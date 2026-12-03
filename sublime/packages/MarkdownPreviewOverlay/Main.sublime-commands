@@ -1,0 +1,25 @@
+[
+    {
+        "caption": "Markdown Overlay: Toggle",
+        "command": "markdown_preview_overlay_toggle"
+    },
+    {
+        "caption": "Markdown Overlay: Preview Mode",
+        "command": "markdown_preview_overlay_show"
+    },
+    {
+        "caption": "Markdown Overlay: Edit Mode",
+        "command": "markdown_preview_overlay_hide"
+    },
+    {
+        "caption": "Markdown Overlay: Refresh",
+        "command": "markdown_preview_overlay_refresh"
+    },
+    {
+        "caption": "Preferences: MarkdownPreviewOverlay Settings",
+        "command": "edit_settings",
+        "args": {
+            "base_file": "${packages}/MarkdownPreviewOverlay/MarkdownPreviewOverlay.sublime-settings"
+        }
+    }
+]

@@ -41,10 +41,10 @@ work that is meant to go back upstream as a pull request:
 
 `Debugger` is the upstream code carried on here with the new live UI.
 
-This repo does **not** record `LSP`, `MarkdownPreviewOverlay` or `GitSavvy`: each is a plain clone
+This repo does **not** record `LSP` or `GitSavvy`: each is a plain clone
 carried by its own git repo and listed in the root [.gitignore](../../.gitignore). The git that
-tracks their future updates is theirs, not this repo's. `LSP-tsgo` and `Debugger` are the
-exception — their nested `.git` was removed, so their files are tracked here directly and upstream
+tracks their future updates is theirs, not this repo's. `LSP-tsgo`, `Debugger` and
+`MarkdownPreviewOverlay` are the exception — their nested `.git` was removed, so their files are tracked here directly and upstream
 updates for them are manual.
 
 `GitSavvy` replaces the Package Control install: `Installed Packages/GitSavvy.sublime-package` was
@@ -59,7 +59,6 @@ Recreate the two clones on a new machine, and link `Debugger` with them:
 cd sublime/packages
 git clone --branch feat/hover-content-providers https://Shubham076@github.com/Shubham076/LSP.git LSP
 git -C LSP remote add upstream git@github.com:sublimelsp/LSP.git
-git clone git@github.com:flashmodel/MarkdownPreviewOverlay.git MarkdownPreviewOverlay
 ln -sfn ../../LSP/popups.css LSP/popups.css && git -C LSP update-index --skip-worktree popups.css
 for n in Debugger LSP MarkdownPreviewOverlay; do
   ln -sfn "$PWD/$n" ~/Library/Application\ Support/Sublime\ Text/Packages/"$n"
@@ -124,7 +123,7 @@ changes made since exist only here.
 | Package | Local | Upstream | State |
 | :--- | :--- | :--- | :--- |
 | CsvGridOverlay | written 2026-09-06, not under version control | none | Local only. Nothing to publish or pull. |
-| MarkdownPreviewOverlay | `975a84d` | `975a84d` (`github.com/flashmodel/MarkdownPreviewOverlay`) | Up to date, working tree clean. |
+| MarkdownPreviewOverlay | tracked here since 2026-12-03, based on upstream `6222007` | `github.com/flashmodel/MarkdownPreviewOverlay` | Carries local changes (copy buttons, wrapping code blocks, inline code chips). Upstream updates are manual. |
 | Terminus | the only copy; began as a snapshot of the fork's checkout (removed 2026-11-26) | fork `Shubham076/terminus`, `origin/master` at `0cccd3f` | Not published. See below. |
 
 **Update 2026-09-29.** `MarkdownPreviewOverlay` was re-cloned and now sits on `master` at `6222007`

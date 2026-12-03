@@ -9,5 +9,4 @@ __pycache__/
 # recreated by px0/install.sh.
 /px0/src
 /sublime/packages/LSP
-/sublime/packages/MarkdownPreviewOverlay
 /sublime/packages/GitSavvy
