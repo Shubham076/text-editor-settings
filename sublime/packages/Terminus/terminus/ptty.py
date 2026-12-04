@@ -554,6 +554,24 @@ class TerminalScreen(pyte.Screen):
                 break
         return found
 
+    def clear_from_here(self, keep_cursor_line):
+        """
+        Empties the screen and what scrolled off it without a word from the other end. The
+        line the cursor is on can stay, at the top: that is for when nothing over there would
+        draw it again.
+        """
+        if self.alternate_buffer_mode:
+            return
+        line = self.buffer.pop(self.cursor.y, None) if keep_cursor_line else None
+        self.buffer.clear()
+        if line is not None:
+            self.buffer[0] = line
+        else:
+            self.cursor.x = 0
+        self.cursor.y = 0
+        self.history.clear()
+        self.dirty.update(range(self.lines))
+
     def push_lines_into_history(self, count=None):
         if self.alternate_buffer_mode:
             return

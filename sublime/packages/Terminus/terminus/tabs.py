@@ -416,14 +416,35 @@ def navigate(window, href):
         window.focus_view(view)
         search.ask(window, panel_name)
     elif action == "clear" and view:
-        # what is on the screen and above it goes, then the shell is asked to draw its prompt again
+        # what is on the screen and above it goes, then the shell is asked to draw its prompt
+        # again. Only a line editor answers a ^L though: a program that is just running has the
+        # tty echo it back as the two characters, so there the screen is emptied from this end
         from . import search
         search.clear(view)
         view.run_command("terminus_reset", {"soft": True})
         terminal = Terminal.from_id(view.id())
         if terminal:
-            terminal.send_key("l", ctrl=True)
+            # the screen is emptied here either way, or what the shell clears off it would
+            # come back as lines scrolled away
+            redraws = reads_keys(terminal)
+            with terminal.lock:
+                terminal.screen.clear_from_here(keep_cursor_line=not redraws)
+            if redraws:
+                terminal.send_key("l", ctrl=True)
         window.focus_view(view)
+
+
+def reads_keys(terminal):
+    """
+    Whether what runs in the terminal takes its keys one by one, as a shell at its prompt or
+    an editor does, and not a line at a time with the tty echoing what is typed
+    """
+    try:
+        import termios
+        flags = termios.tcgetattr(terminal.process.fd)[3]
+    except Exception:
+        return True
+    return not (flags & termios.ICANON and flags & termios.ECHO)
 
 
 class TerminusRenameTabCommand(sublime_plugin.WindowCommand):
