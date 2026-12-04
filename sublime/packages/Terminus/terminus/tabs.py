@@ -27,6 +27,7 @@ import time
 import sublime
 import sublime_plugin
 
+from . import follow
 from .const import EXEC_PANEL
 from .terminal import Terminal
 
@@ -373,6 +374,7 @@ def poll():
         if not items:
             continue
         any_panel = True
+        follow.check(window, items)
         active = window.active_panel()
         for name, view in items:
             if active != "output." + name:

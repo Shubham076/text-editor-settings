@@ -152,6 +152,11 @@
     // the Debugger passes its own `log_formatting` setting for the terminals it opens.
     "log_formatting": "normal",
 
+    // a terminal in a panel follows the window: when the project or folder of the window is
+    // switched, a shell at its prompt is sent a `cd` to the new folder. A terminal with a
+    // program running follows once the program is done.
+    "follow_project_folder": true,
+
     // reactivate terminals when window starts
     "reactivate_terminals": true,
 
