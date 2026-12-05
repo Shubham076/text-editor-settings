@@ -322,7 +322,24 @@ def hide_minimap(window: sublime.Window) -> None:
         window.set_minimap_visible(False)
 
 
+def close_git_views(window: sublime.Window) -> None:
+    """Every view of this package in `window`: the history and its panel
+    (closing the history puts the layout back), the Changes and Merge tabs."""
+    history = next((v for v in window.views() if v.settings().get(HISTORY_SETTING)), None)
+    if history:
+        history.close()
+    for v in list(window.views()):
+        if v.is_valid() and is_git_view(v):
+            v.close()
+
+
 class GitTabListener(EventListener):
+    def on_pre_close_project(self, window: sublime.Window) -> None:
+        # Quick Switch Project in the same window: the Git tab belongs to the
+        # project being left.  Closed now, it is not saved with its workspace
+        # either (and so never comes back as a dead tab).
+        close_git_views(window)
+
     def on_selection_modified(self, view: sublime.View) -> None:
         if view.settings().get(HISTORY_SETTING):
             c = controller_for(view)

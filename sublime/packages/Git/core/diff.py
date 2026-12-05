@@ -470,7 +470,7 @@ class Changes:
         max_no = max([h.old_start + len(h.lines) for f in files for h in f.hunks]
                      + [h.new_start + len(h.lines) for f in files for h in f.hunks] + [99])
         nw = len(str(max_no))
-        gutter_px = px((2 * (nw + 2)) * em) + 6    # the cells, and room for the border
+        gutter_px = px((nw + 2) * em) + 6    # the number, and room for the border
         gutter_px += px(em)                               # the gap before the code
         cols = max(20, int((W - gutter_px) / em) - 1)
 
@@ -542,8 +542,10 @@ class Changes:
                 continue
             bg = added_bg if r.tag == "+" else deleted_bg if r.tag == "-" else ""
             marker_color = col.muted
-            inner = (cell(cell_w, nb(str(r.old) if r.old else ""), "right")
-                     + cell(cell_w, nb(str(r.new) if r.new else ""), "right"))
+            # One number: the line's in the new file, or for a deleted line
+            # its number in the old one; the + or - before the code tells which.
+            number = r.old if r.tag == "-" else r.new
+            inner = cell(cell_w, nb(str(number) if number else ""), "right")
             # A link, as the history's rows: the padding below the text then
             # counts, so the tint is as tall as the line's.  Clicking opens
             # the file at that line.
