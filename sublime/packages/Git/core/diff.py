@@ -25,7 +25,7 @@ from sublime_plugin import EventListener, TextCommand, WindowCommand
 from . import actions, drawn
 from .history import CHAR, Colors, cell, fit, nb, px
 from .runner import Git, repo_for_window
-from .scheme import scheme_with_rules
+from .scheme import diff_syntax, scheme_with_rules
 
 __all__ = (
     "git_tab_changes",
@@ -350,14 +350,11 @@ class Changes:
         self.view.set_name(("Commit " + self.commit[:8] + ": " if self.commit else "") + title
                            if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
         # One syntax per view: one file shows in its own (Python for a .py
-        # and so on); every file together stays plain text.
-        syntax = sublime.find_syntax_for_file(self.path) if self.one and self.path else None
-        if syntax is None:
-            syntax = sublime.syntax_from_path("Packages/Text/Plain text.tmLanguage")
-        if syntax and self.view.settings().get("syntax") != syntax.path:
-            self.view.assign_syntax(syntax)
-            if self.left and self.left.is_valid():
-                self.left.assign_syntax(syntax)
+        # and so on), every file together as plain text; inside the Changes
+        # syntax (scheme.py), which tints a + or - line and keeps the colors.
+        base = sublime.find_syntax_for_file(self.path) if self.one and self.path else None
+        self.syntax_path = diff_syntax(base)
+        self._assign_syntax(self.view)
         position = self.view.viewport_position()
         self.draw()
         if self.split:
@@ -371,6 +368,21 @@ class Changes:
         if not self.ticking:
             self.ticking = True
             sublime.set_timeout(self._tick, 600)
+
+    def _assign_syntax(self, view: sublime.View) -> None:
+        """The Changes syntax, once Sublime has read the file just written."""
+        path = getattr(self, "syntax_path", None)
+        if not path or view.settings().get("syntax") == path:
+            return
+        syntax = sublime.syntax_from_path(path)
+        if syntax:
+            view.assign_syntax(syntax)
+            # A syntax that loads after the first drawing takes its phantoms
+            # with it: draw again.
+            if self.files is not None:
+                sublime.set_timeout(lambda: self.view.is_valid() and self.draw(), 150)
+        else:
+            sublime.set_timeout(lambda: view.is_valid() and self._assign_syntax(view), 200)
 
     def _tick(self) -> None:
         if not self.view.is_valid():
@@ -458,7 +470,7 @@ class Changes:
         max_no = max([h.old_start + len(h.lines) for f in files for h in f.hunks]
                      + [h.new_start + len(h.lines) for f in files for h in f.hunks] + [99])
         nw = len(str(max_no))
-        gutter_px = px((2 * (nw + 2) + 2) * em) + 6    # the cells, and room for the border
+        gutter_px = px((2 * (nw + 2)) * em) + 6    # the cells, and room for the border
         gutter_px += px(em)                               # the gap before the code
         cols = max(20, int((W - gutter_px) / em) - 1)
 
@@ -483,7 +495,7 @@ class Changes:
                 for tag, text in h.lines:
                     if tag == "\\":
                         continue
-                    text = text.rstrip("\r").expandtabs(4)
+                    text = tag + text.rstrip("\r").expandtabs(4)
                     if tag != " ":
                         room = cols
                         if icons:
@@ -506,10 +518,10 @@ class Changes:
         self.hunk_rows = hunk_rows
 
         v.run_command("git_tab_changes_replace", {"text": "\n".join(lines)})
-        flags = sublime.DRAW_NO_OUTLINE
-        v.add_regions("git_tab_added", [v.full_line(v.text_point(r, 0)) for r in added_lines], "git.tab.added", "", flags)
-        v.add_regions("git_tab_deleted", [v.full_line(v.text_point(r, 0)) for r in deleted_lines], "git.tab.deleted", "",
-                      flags)
+        # The tints are the syntax's (scheme.py): a region's fill would paint
+        # over the syntax colors.
+        v.erase_regions("git_tab_added")
+        v.erase_regions("git_tab_deleted")
 
         phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
                                     self._navigate)]
@@ -531,8 +543,7 @@ class Changes:
             bg = added_bg if r.tag == "+" else deleted_bg if r.tag == "-" else ""
             marker_color = col.muted
             inner = (cell(cell_w, nb(str(r.old) if r.old else ""), "right")
-                     + cell(cell_w, nb(str(r.new) if r.new else ""), "right")
-                     + cell(2 * em, '<span style="color: {};">{}</span>'.format(marker_color, nb(r.tag)), "right"))
+                     + cell(cell_w, nb(str(r.new) if r.new else ""), "right"))
             # A link, as the history's rows: the padding below the text then
             # counts, so the tint is as tall as the line's.  Clicking opens
             # the file at that line.
@@ -586,9 +597,7 @@ class Changes:
             "repl": True, "git_tab.changes_left": True,
         }.items():
             s.set(key, value)
-        syntax = self.view.syntax()
-        if syntax:
-            v.assign_syntax(syntax)
+        self._assign_syntax(v)
         v.set_scratch(True)
         v.set_read_only(True)
         v.set_name("Before")
@@ -625,7 +634,7 @@ class Changes:
         max_no = max([h.old_start + len(h.lines) for f in files for h in f.hunks]
                      + [h.new_start + len(h.lines) for f in files for h in f.hunks] + [99])
         nw = len(str(max_no))
-        gutter_px = px((nw + 4) * em) + 6 + px(em)
+        gutter_px = px((nw + 2) * em) + 6 + px(em)
         cols = {side: max(10, int((widths[side] - gutter_px) / em) - 1) for side in widths}
 
         text = {"l": [" "], "r": [" "]}
@@ -656,7 +665,7 @@ class Changes:
                                 text[side].append("")
                             rows[side].append(Row("~", fi, hi, 0, 0))
                             continue
-                        body = body.rstrip("\r").expandtabs(4)
+                        body = tag + body.rstrip("\r").expandtabs(4)
                         n = old if side == "l" else new
                         room = cols[side]
                         if pill_here and side == "r":
@@ -686,12 +695,9 @@ class Changes:
         for side, view in (("l", left), ("r", right)):
             W = widths[side]
             view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side])})
-            scope = "git.tab.deleted" if side == "l" else "git.tab.added"
-            view.add_regions("git_tab_added", [], "git.tab.added", "", sublime.DRAW_NO_OUTLINE)
-            view.add_regions("git_tab_deleted", [], "git.tab.deleted", "", sublime.DRAW_NO_OUTLINE)
-            view.add_regions("git_tab_" + ("deleted" if side == "l" else "added"),
-                             [view.full_line(view.text_point(r, 0)) for r in tinted[side]], scope, "",
-                             sublime.DRAW_NO_OUTLINE)
+            self._assign_syntax(view)
+            view.erase_regions("git_tab_added")
+            view.erase_regions("git_tab_deleted")
             out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
                                    sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
@@ -703,8 +709,7 @@ class Changes:
                     continue
                 bg = added_bg if r.tag == "+" else deleted_bg if r.tag == "-" else ""
                 number = r.old if side == "l" else r.new
-                inner = (cell((nw + 2) * em, nb(str(number) if number else ""), "right")
-                         + cell(2 * em, nb(r.tag if r.tag in "+-" else " "), "right"))
+                inner = cell((nw + 2) * em, nb(str(number) if number else ""), "right")
                 path = files[r.file].path if files else ""
                 html = ('<a href="{h}" style="display: block; text-decoration: none; width: {w}px; color: {fg};'
                         ' padding-bottom: {pb}px; border-right: 1px solid {line};{bg}">{inner}</a>').format(

@@ -29,7 +29,7 @@ from sublime_plugin import EventListener, WindowCommand
 from . import actions, drawn
 from .history import CHAR, Colors, cell, fit, font_css, hide_minimap, nb, px
 from .runner import Git, repo_for_window
-from .scheme import scheme_with_rules
+from .scheme import diff_syntax, scheme_with_rules
 
 __all__ = (
     "git_tab_merge",
@@ -146,7 +146,7 @@ class GitTabMergeListener(EventListener):
             sublime.set_timeout(owner.draw, 10)
 
 
-def setup(view: sublime.View, repo: str, path: str, pad: int) -> None:
+def setup(view: sublime.View, repo: str, path: str, pad: int, ready: Optional[Callable[[], None]] = None) -> None:
     s = view.settings()
     for key, value in {
         "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False, "word_wrap": False,
@@ -159,9 +159,22 @@ def setup(view: sublime.View, repo: str, path: str, pad: int) -> None:
     scheme = scheme_with_rules(view)
     if scheme:
         s.set("color_scheme", scheme)
-    syntax = sublime.find_syntax_for_file(path)
-    if syntax:
-        view.assign_syntax(syntax)
+    # The file's syntax inside the Changes one (scheme.py): its tints are
+    # the scheme's, so the syntax keeps its colors under them.
+    syntax_path = diff_syntax(sublime.find_syntax_for_file(path))
+
+    def assign() -> None:
+        sx = sublime.syntax_from_path(syntax_path)
+        if sx:
+            if view.settings().get("syntax") != syntax_path:
+                view.assign_syntax(sx)
+                # A syntax that loads after the first drawing takes its
+                # phantoms with it: draw again.
+                if ready:
+                    sublime.set_timeout(ready, 150)
+        elif view.is_valid():
+            sublime.set_timeout(assign, 200)
+    assign()
     view.set_scratch(True)
     view.set_read_only(True)
 
@@ -196,7 +209,7 @@ class Merge:
         prefs = sublime.load_settings("Preferences.sublime-settings")
         self.pad = int(prefs.get("line_padding_top", 0) or 0) + int(prefs.get("line_padding_bottom", 0) or 0)
         view.settings().set(SETTING, True)
-        setup(view, repo, path, self.pad)
+        setup(view, repo, path, self.pad, lambda: self.draw(keep_position=True))
         view.set_name("Merge: " + os.path.basename(path))
 
     # Reading and writing
@@ -361,7 +374,7 @@ class Merge:
         w.focus_group(group)
         v = w.new_file()
         w.set_view_index(v, group, index if which == "left" else index + 1)
-        setup(v, self.repo, self.path, self.pad)
+        setup(v, self.repo, self.path, self.pad, lambda: self.draw(keep_position=True))
         v.settings().set(SIDE_SETTING, True)
         v.set_name(self.ours_name if which == "left" else self.theirs_name)
         sides[v.id()] = self
@@ -413,12 +426,28 @@ class Merge:
                 .format(self.href(fn), escape(title, quote=True), px(3 * self.k), px(5 * self.k), px(4 * self.k), bg,
                         self.img(name, col.strong)))
 
-    def button(self, label: str, fn: Callable[[], None], kind: str = "soft") -> str:
+    def button(self, label: str, fn: Callable[[], None], kind: str = "soft", title: str = "") -> str:
         col = self.col()
         bg, fg = {"primary": ("#7350a8", "#ffffff")}.get(kind, (col.soft, col.on_soft))
-        return ('<a href="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
+        return ('<a href="{}" title="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
                 ' border-radius: {}px; padding: {}px {}px;">{}</a>'.format(
-                    self.href(fn), fg, bg, bg, px(4 * self.k), px(3 * self.k), px(8 * self.k), nb(label)))
+                    self.href(fn), escape(title or label, quote=True), fg, bg, bg, px(4 * self.k), px(3 * self.k),
+                    px(8 * self.k), nb(label)))
+
+    def btn_w(self, label: str) -> float:
+        """The width a button with `label` takes."""
+        return (len(label) + 1) * (self.view.em_width() or CHAR) + 2 * px(8 * self.k) + 2
+
+    def accept_all_label(self, side: str, room: float) -> str:
+        """"Accept all <branch>" in `room` px: the name cut to fit, then "All
+        <branch>", then "All current" / "All incoming"."""
+        name = self.ours_name if side == "ours" else self.theirs_name
+        em = self.view.em_width() or CHAR
+        chars = int((room - 2 * px(8 * self.k) - 2) / em) - 1
+        for prefix in ("Accept all ", "All "):
+            if chars - len(prefix) >= min(len(name), 8):
+                return prefix + fit(name, chars - len(prefix))
+        return "All current" if side == "ours" else "All incoming"
 
     def body(self, view: sublime.View, inner: str) -> str:
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(view)
@@ -459,20 +488,17 @@ class Merge:
         W = int(view.viewport_extent()[0])
         nw = max(2, len(str(max([r.number for r in rows if r] + [9]))))
         cols = max(10, int((W - px((nw + 4) * em)) / em) - 1)
+        # Each line starts with its marker (scheme.py's syntax): the tint is
+        # the scheme's, under the syntax colors.
+        markers = {"": " ", "current": "<", "incoming": ">", "open": "!"}
         text = [" "]
-        tinted: Dict[str, List[int]] = {"current": [], "incoming": [], "open": []}
         for r in rows:
             if r is None:
                 continue
-            line = r.text.expandtabs(4)
-            if r.tint:
-                line += " " * max(0, cols - len(line))
-                tinted[r.tint].append(len(text))
-            text.append(line)
+            text.append(markers[r.tint] + r.text.expandtabs(4))
         view.run_command("git_tab_changes_replace", {"text": "\n".join(text)})
-        for name, lines in tinted.items():
-            view.add_regions("git_tab_merge_" + name, [view.full_line(view.text_point(n, 0)) for n in lines],
-                             "git.tab." + name, "", sublime.DRAW_NO_OUTLINE)
+        for name in ("current", "incoming", "open"):
+            view.erase_regions("git_tab_merge_" + name)
         out = [sublime.Phantom(sublime.Region(0), self.body(view, toolbar), sublime.LAYOUT_INLINE, self._navigate)]
         line = 1
         for r in rows:
@@ -556,6 +582,7 @@ class Merge:
                 nums[side] += 1
 
         labels = {"l": self.ours_name + " · current", "m": "Result", "r": self.theirs_name + " · incoming"}
+        view_of = {"l": left, "m": self.view, "r": right}
         for i, seg in enumerate(self.segments):
             if not isinstance(seg, Conflict):
                 for line in seg:
@@ -603,21 +630,28 @@ class Merge:
                    if chosen is not None else
                    '<span style="padding: {}px {}px;">{}</span>'.format(px(3 * k), px(5 * k), self.img("blank", col.bg)))))
         for side in "lmr":
-            blocks[side].setdefault(0, []).insert(0, self._label(self.view, labels[side]))
+            pane_chars = int((int(view_of[side].viewport_extent()[0]) - px(20 * k)) / (self.view.em_width() or CHAR))
+            blocks[side].setdefault(0, []).insert(0, self._label(self.view, fit(labels[side], max(8, pane_chars))))
 
         # The toolbar, split across the three: the toggle and Accept all on the
         # left, the conflicts in the middle, Open file and Apply on the right.
         # Each side's own Accept all sits on its side: the current one with
         # the layout toggle on the left, the incoming one with Apply on the right.
         em = self.view.em_width() or CHAR
-        all_theirs = "Accept all " + fit(self.theirs_name, 18)
-        right_html = (self.button(all_theirs, lambda: self.choose_all("theirs")) + "&nbsp;"
+        icon_w = px(ICON * k) + 2 * px(5 * k)
+        pane = {s: int(v.viewport_extent()[0]) - px(28 * k) for s, v in (("l", left), ("r", right))}
+        all_ours = self.accept_all_label(
+            "ours", pane["l"] - self.btn_w("← Back") - 2 * icon_w - 4 * em)
+        all_theirs = self.accept_all_label(
+            "theirs", pane["r"] - icon_w - self.btn_w("Apply") - 3 * em)
+        right_html = (self.button(all_theirs, lambda: self.choose_all("theirs"),
+                                  title="Accept all " + self.theirs_name) + "&nbsp;"
                       + self.icon("file", "Open the file", lambda: actions.open_file(self.window, self.repo, self.path))
                       + "&nbsp;" + self.button("Apply", self.apply, "primary"))
-        right_w = int((len(all_theirs) + len("Apply") + 2) * em + 4 * px(8 * k) + px((ICON + 10) * k) + 8)
+        right_w = int(self.btn_w(all_theirs) + icon_w + self.btn_w("Apply") + 2 * em)
         bars = {
             "l": self._bar(left, self.button("← Back", self.back) + "&nbsp;&nbsp;" + self._toggles() + "&nbsp;&nbsp;"
-                           + self.button("Accept all " + fit(self.ours_name, 18), lambda: self.choose_all("ours"))),
+                           + self.button(all_ours, lambda: self.choose_all("ours"), title="Accept all " + self.ours_name)),
             "m": self._bar(self.view, self._nav() + "&nbsp;&nbsp;" + self._summary()),
             "r": self._bar(right, "", right_html, right_w),
         }
@@ -681,10 +715,20 @@ class Merge:
             self.anchors.append(at)
             chosen = self.choice.get(i)
             if chosen is None:
-                buttons = (self.button("Accept " + fit(self.ours_name, 24), lambda i=i: self.choose(i, "ours")) + "&nbsp;"
-                           + self.button("Accept " + fit(self.theirs_name, 24), lambda i=i: self.choose(i, "theirs")))
-                note = '&nbsp;&nbsp;<span style="color: {};">{} · {}</span>'.format(
-                    col.muted, nb(self.ours_name + " is current"), nb(self.theirs_name + " is incoming"))
+                # Each name gets what is left of the row, half each.
+                each = max(6, int((W - px(40 * k)) / (self.view.em_width() or CHAR) / 2) - 10)
+                buttons = (self.button("Accept " + fit(self.ours_name, each), lambda i=i: self.choose(i, "ours"),
+                                       title="Accept " + self.ours_name) + "&nbsp;"
+                           + self.button("Accept " + fit(self.theirs_name, each), lambda i=i: self.choose(i, "theirs"),
+                                         title="Accept " + self.theirs_name))
+                # The note gets what the buttons leave; none if that is too little.
+                em = self.view.em_width() or CHAR
+                left_px = W - px(16 * k) - self.btn_w("Accept " + fit(self.ours_name, each)) \
+                    - self.btn_w("Accept " + fit(self.theirs_name, each)) - 3 * em
+                text = "{} is current · {} is incoming".format(self.ours_name, self.theirs_name)
+                room = int(left_px / em)
+                note = ('&nbsp;&nbsp;<span style="color: {};">{}</span>'.format(col.muted, nb(fit(text, room)))
+                        if room >= 16 else "")
                 for line in seg.ours:
                     rows.append(Row(line, n, "current"))
                     n += 1
