@@ -1,0 +1,114 @@
+"""
+The Git tab's data, read from the repository of the window: the history of
+every branch, remote branch and tag (newest first), what is staged and what
+is not, the branch and its upstream.  A commit's files are read when it is
+selected.
+"""
+from __future__ import annotations
+import os
+from typing import List, Optional, Tuple
+
+import sublime
+
+from .runner import Git, GitError, repo_for_window
+from .history import Commit, Data
+
+LIMIT = 400
+SEP, END = "\x1f", "\x1e"
+
+
+Reader = Git
+
+
+def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Data]:
+    repo = repo or repo_for_window(window)
+    if not repo:
+        sublime.status_message("Not in a git repository")
+        return None
+    r = Git(repo)
+
+    branch = r.run("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch == "HEAD":
+        branch = "detached at " + r.run("rev-parse", "--short", "HEAD").strip()
+    upstream = r.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").strip()
+    if upstream.startswith("fatal") or "\n" in upstream:
+        upstream = ""
+    head = r.run("rev-parse", "HEAD").strip()
+    if len(head) != 40:
+        head = ""
+
+    out = r.run("log", "--branches", "--remotes", "--tags", "HEAD", "--date-order", "-n", str(LIMIT),
+                "--format=%H" + SEP + "%P" + SEP + "%an" + SEP + "%ar" + SEP + "%D" + SEP + "%s" + SEP + "%b" + END)
+    commits: List[Commit] = []
+    for record in out.split(END):
+        parts = record.strip("\n").split(SEP)
+        if len(parts) < 7:
+            continue
+        h, parents, author, age, refs, subject, body = parts[:7]
+        names = []
+        for ref in refs.split(", "):
+            ref = ref.strip()
+            if not ref or ref == "HEAD":
+                continue
+            if ref.startswith("HEAD -> "):
+                ref = ref[len("HEAD -> "):]
+            if ref.startswith("tag: "):
+                ref = ref[len("tag: "):]
+            if ref.endswith("/HEAD"):
+                continue
+            names.append(ref)
+        commits.append(Commit(h, subject, author, age, tuple(parents.split()), tuple(names), body.strip()))
+    # Parents beyond the limit are left out, so their lanes end there.
+    known = {c.hash for c in commits}
+    commits = [c._replace(parents=tuple(p for p in c.parents if p in known)) for c in commits]
+
+    staged, changes = status(r)
+
+    def load_files(h: str) -> List[Tuple[str, str, int, int]]:
+        return files_of(r, h)
+
+    return Data(branch, upstream, staged, changes, commits, head if head in known else "", load_files, repo)
+
+
+def status(r: Reader) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+    out = r.run("status", "--porcelain=v1", "-z", "--untracked-files=all")
+    staged: List[Tuple[str, str]] = []
+    changes: List[Tuple[str, str]] = []
+    items = out.split("\0")
+    i = 0
+    while i < len(items):
+        item = items[i]
+        i += 1
+        if len(item) < 4:
+            continue
+        x, y, path = item[0], item[1], item[3:]
+        if x in "RC":
+            i += 1  # the name it had
+        if x == "?":
+            changes.append(("U", path))
+            continue
+        if x in "DU" and y in "DU" or (x == "A" and y == "A"):
+            changes.append(("C", path))
+            continue
+        if x != " ":
+            staged.append(({"A": "A", "D": "D", "R": "R"}.get(x, "M"), path))
+        if y != " ":
+            changes.append(({"D": "D"}.get(y, "M"), path))
+    return staged, changes
+
+
+def files_of(r: Reader, h: str) -> List[Tuple[str, str, int, int]]:
+    names = r.run("show", "--format=", "--name-status", "--first-parent", "-m", "--no-renames", h)
+    stats = r.run("show", "--format=", "--numstat", "--first-parent", "-m", "--no-renames", h)
+    letters = {}
+    for line in names.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            letters[parts[-1]] = parts[0][:1]
+    out = []
+    for line in stats.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            a, d, path = parts
+            out.append((letters.get(path, "M"), path, int(a) if a.isdigit() else 0, int(d) if d.isdigit() else 0))
+    return out

@@ -1,0 +1,21 @@
+"""
+The Git package: rhun's Git tab in Sublime Text.
+
+    Git: Open History      the history, its graph, and the panel with the changes
+    Git: Changes           what is changed and not staged, file by file
+    Git: Staged Changes    what is staged
+
+The code is in core/: history.py (the tab), diff.py (the Changes tab),
+data.py (reading the repository), actions.py (what the buttons do),
+merge.py (the Merge tab), drawn.py (icons and the graph), runner.py (running git).
+"""
+import sys
+
+# Sublime reloads this file when it is saved, not the modules under core/:
+# drop them so the imports below read them again.
+for _name in [m for m in sys.modules if m.startswith(__package__ + ".core")]:
+    del sys.modules[_name]
+
+from .core.history import *  # noqa: F401, F403, E402
+from .core.diff import *  # noqa: F401, F403, E402
+from .core.merge import *  # noqa: F401, F403, E402

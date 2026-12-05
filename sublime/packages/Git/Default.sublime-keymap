@@ -1,0 +1,15 @@
+[
+    {"keys": ["alt+g"], "command": "git_tab_open_history"},
+    {"keys": ["up"], "command": "git_tab_select", "args": {"delta": -1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["down"], "command": "git_tab_select", "args": {"delta": 1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["k"], "command": "git_tab_select", "args": {"delta": -1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["j"], "command": "git_tab_select", "args": {"delta": 1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["pageup"], "command": "git_tab_select", "args": {"delta": -15}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["pagedown"], "command": "git_tab_select", "args": {"delta": 15}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
+    {"keys": ["n"], "command": "git_tab_changes_key", "args": {"action": "next"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]},
+    {"keys": ["p"], "command": "git_tab_changes_key", "args": {"action": "prev"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]},
+    {"keys": ["]"], "command": "git_tab_changes_key", "args": {"action": "next"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]},
+    {"keys": ["["], "command": "git_tab_changes_key", "args": {"action": "prev"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]},
+    {"keys": ["enter"], "command": "git_tab_changes_key", "args": {"action": "open"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]},
+    {"keys": ["r"], "command": "git_tab_changes_key", "args": {"action": "refresh"}, "context": [{"key": "setting.git_tab.changes", "operator": "equal", "operand": true}]}
+]

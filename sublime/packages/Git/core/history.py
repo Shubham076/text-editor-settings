@@ -1,0 +1,971 @@
+"""
+The Git tab, as rhun has it: the history on the left, each commit a row with
+its piece of the graph, its subject, author and age; on the right a panel
+with the branch, Commit, Pull, Push, Fetch, Reset All Changes and the
+changed files.  Selecting "Uncommitted changes" shows that panel; selecting a
+commit shows the commit.  A file opens its changes in the Changes tab
+(diff.py).
+
+    git_tab_open_history
+
+Sizes below are the ones measured on rhun's screenshot, in its pixels, where
+a character is 7.45 px wide; `k` scales them to the font here.
+"""
+from __future__ import annotations
+import os
+from html import escape
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+import sublime
+from sublime_plugin import EventListener, TextCommand, WindowCommand
+
+from . import actions, drawn
+
+
+__all__ = (
+    "git_tab_open_history",
+    "git_tab_select",
+    "GitTabListener",
+)
+
+HISTORY_SETTING = "git_tab.history"
+PANEL_SETTING = "git_tab.panel"
+LAYOUT_KEY = "git_tab.layout"
+SYNTAX = "Packages/Text/Plain text.tmLanguage"
+
+# Measured on the screenshot (its px; one character is CHAR wide).
+CHAR = 7.45
+ROW = 25.6              # a row of the history and of the file lists
+LANE = 14.5             # between lanes; the first lane is LANE from the left
+GRAPH = 73.0            # where a row's text starts
+LINE_W = 2.0            # a lane's line
+DOT = 4.6               # a commit's dot, radius
+RING = 4.1              # the uncommitted changes' ring, radius
+RING_W = 1.8
+PANEL_SHARE = 0.4       # of the window's width
+PAD_L, PAD_R = 16.0, 12.5
+ICON = 14.0             # icons in the panel
+BOX_H, COMMIT_H, BUTTON_H = 28.0, 30.0, 27.0
+GAP = 7.5
+RADIUS = 5.0
+
+# Colors, as the screenshot has them.
+BG = "#fcfcfc"
+FG = "#2b2b2b"
+MUTED = "#707070"
+PLACEHOLDER = "#8c8c8c"
+BORDER = "#dcdcdc"
+BOX_BG = "#ffffff"
+BUTTON_BG = "#f8f8f8"
+SELECTED = "#d1c7e2"
+HOVER = "#e8e8e8"
+CHIP = "#e3e3e3"
+COUNT = "#e5e5e5"
+PURPLE = "#7350a8"
+WHITE = "#ffffff"
+MODIFIED = "#c0893c"
+UNTRACKED = "#97a03e"
+ADDED = "#3f8f3f"
+DELETED = "#c0392b"
+LANES = ["#7a55b4", "#8a9a3d", "#b75db5", "#c19a4b", "#4f86c6", "#3fa39a", "#d06a4c"]
+
+
+# Made up data, shaped like the screenshot's.
+
+class Commit(NamedTuple):
+    hash: str
+    subject: str
+    author: str
+    age: str
+    parents: Tuple[str, ...]
+    refs: Tuple[str, ...] = ()
+    body: str = ""
+    files: Tuple[Tuple[str, str, int, int], ...] = ()   # (status, path, added, deleted)
+
+
+UNCOMMITTED = "uncommitted"
+
+
+class Data(NamedTuple):
+    """What the tab shows: made up (dummy_data) or read from the repository
+    (RepoData)."""
+    branch: str
+    upstream: str
+    staged: List[Tuple[str, str]]       # (letter, path)
+    changes: List[Tuple[str, str]]
+    commits: List[Commit]
+    head: str                           # the commit "Uncommitted changes" sits on
+    load_files: Optional[object] = None # commit -> files, when not in the commit
+    repo: str = ""
+
+
+def graph(commits: List[Commit], mid: float = 0.5, bg: str = "#ffffff") -> List[Tuple[tuple, ...]]:
+    """Each row's shapes (see drawn.graph_row): lanes run down, a commit's
+    dot sits in the middle of its row, lines bend to it in the top half and
+    away from it to its parents' lanes in the bottom half."""
+    lanes: List[Optional[str]] = []
+    rows: List[Tuple[tuple, ...]] = []
+    for c in commits:
+        incoming = [i for i, x in enumerate(lanes) if x == c.hash]
+        if incoming:
+            col = incoming[0]
+        else:
+            col = lanes.index(None) if None in lanes else len(lanes)
+            if col == len(lanes):
+                lanes.append(None)
+        shapes: List[tuple] = []
+        for i, x in enumerate(lanes):
+            if x is None:
+                continue
+            if x == c.hash:
+                shapes.append(("seg", (i, 0.0), (col, mid), lane_color(i)))
+            else:
+                shapes.append(("seg", (i, 0.0), (i, 1.0), lane_color(i)))
+        for i in incoming:
+            lanes[i] = None
+        ends = []
+        if c.parents:
+            lanes[col] = c.parents[0]
+            ends.append(col)
+            for p in c.parents[1:]:
+                if p in lanes:
+                    k = lanes.index(p)
+                else:
+                    k = lanes.index(None) if None in lanes else len(lanes)
+                    if k == len(lanes):
+                        lanes.append(p)
+                    else:
+                        lanes[k] = p
+                ends.append(k)
+        for k in ends:
+            shapes.append(("seg", (col, mid), (k, 1.0), lane_color(k)))
+        if c.hash == UNCOMMITTED:
+            shapes.append(("ring", (col, mid), None, lane_color(col), bg))
+        else:
+            shapes.append(("disc", (col, mid), None, lane_color(col)))
+        while lanes and lanes[-1] is None:
+            lanes.pop()
+        rows.append(tuple(shapes))
+    return rows
+
+
+def lane_color(i: int) -> str:
+    return LANES[i % len(LANES)]
+
+
+# The color scheme and the views
+
+# Tints laid over the editor's own background, and the editor's colors for
+# everything else: the views keep the user's color scheme, GitSavvy's theme
+# generator adds these rules to it.
+SELECTED_RGBA = ("#7350a8", 0.30)
+HOVER_RGBA = ("#808080", 0.14)
+CHIP_RGBA = ("#808080", 0.20)
+
+
+def rgba(color: str, alpha: float) -> str:
+    return color + "{:02x}".format(int(round(alpha * 255)))
+
+
+MUTED_FG = "#80808b"
+
+
+VIEW_SETTINGS = {
+    "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False,
+    "draw_indent_guides": False, "word_wrap": False, "highlight_line": False,
+    "scroll_past_end": False, "rulers": [], "draw_white_space": "none", "spell_check": False,
+    "line_padding_top": 0, "line_padding_bottom": 0, "caret_style": "solid", "draw_centered": False,
+    "mini_diff": False, "show_definitions": False, "auto_complete": False, "match_brackets": False,
+    "match_selection": False, "draw_minimap_border": False,
+}
+
+
+class git_tab_open_history(WindowCommand):
+    """The Git tab with the repository's own history and changes."""
+
+    def run(self) -> None:
+        from .data import read_repo
+        data = read_repo(self.window)
+        if data:
+            open_tab(self.window, data)
+
+
+def restore_layout(window: sublime.Window, saved: dict) -> None:
+    """Put `saved` back when the groups it lacks are empty."""
+    n = len(saved["cells"])
+    if window.num_groups() > n and all(not window.views_in_group(g) for g in range(n, window.num_groups())):
+        window.set_layout(saved)
+
+
+def open_tab(window: sublime.Window, data: Data) -> None:
+    c = controllers.get(window.id())
+    if c and c.history.is_valid() and c.panel.is_valid():
+        c.set_data(data)
+        window.focus_view(c.history)
+        hide_minimap(window)
+        return
+    # Views of a tab this module no longer knows (it was reloaded): close
+    # them, which puts the layout back, and open afresh.
+    stale = [v for v in window.views()
+             if v.settings().get(HISTORY_SETTING) or v.settings().get(PANEL_SETTING)]
+    if stale:
+        for v in stale:
+            v.close()
+        sublime.set_timeout(lambda: open_tab(window, data), 50)
+        return
+    # A layout an earlier tab left behind (its panel's column) comes back first,
+    # so opening again never adds a second column.
+    saved = window.settings().get(LAYOUT_KEY)
+    if saved:
+        window.settings().erase(LAYOUT_KEY)
+        restore_layout(window, saved)
+    prefs = sublime.load_settings("Preferences.sublime-settings")
+    # The editor's line pitch, its padding all below the text: padding
+    # above would sit over the graph's picture and break the lanes.
+    below = int(prefs.get("line_padding_top", 0) or 0) + int(prefs.get("line_padding_bottom", 0) or 0)
+    layout = window.layout()
+    window.settings().set(LAYOUT_KEY, layout)
+    cols, rows, cells = layout["cols"], layout["rows"], layout["cells"]
+    n = len(cols)
+    window.set_layout({
+        "cols": [c * (1 - PANEL_SHARE) for c in cols] + [1.0],
+        "rows": rows,
+        "cells": cells + [[n - 1, 0, n, len(rows) - 1]],
+    })
+    left = window.active_group() if window.active_group() < window.num_groups() - 1 else 0
+
+    def make(group: int, setting: str, name: str) -> sublime.View:
+        window.focus_group(group)
+        v = window.new_file()
+        s = v.settings()
+        s.set(setting, True)
+        for key, value in VIEW_SETTINGS.items():
+            s.set(key, value)
+        s.set("line_padding_bottom", below)
+        s.set("git_tab.pad", below)
+        v.set_syntax_file(SYNTAX)
+        v.set_scratch(True)
+        v.set_name(name)
+        return v
+
+    panel = make(window.num_groups() - 1, PANEL_SETTING, "Git panel")
+    history = make(left, HISTORY_SETTING, "Git")
+    c = Controller(window, history, panel, data)
+    controllers[window.id()] = c
+    c.draw()
+    c.tick()
+    window.focus_view(history)
+    hide_minimap(window)
+
+
+class git_tab_select(TextCommand):
+    def run(self, edit, row: int = -1, delta: int = 0) -> None:
+        c = controller_for(self.view)
+        if c:
+            c.select(row if row >= 0 else c.selected + delta)
+
+
+controllers: Dict[int, "Controller"] = {}
+
+
+def controller_for(view: sublime.View) -> Optional["Controller"]:
+    window = view.window()
+    if not window:
+        return None
+    s = view.settings()
+    if not (s.get(HISTORY_SETTING) or s.get(PANEL_SETTING)):
+        return None
+    return controllers.get(window.id())
+
+
+GIT_VIEW_SETTINGS = (HISTORY_SETTING, PANEL_SETTING, "git_tab.changes", "git_tab.changes_left",
+                     "git_tab.merge", "git_tab.merge_side")
+
+
+def is_git_view(view: Optional[sublime.View]) -> bool:
+    return bool(view) and any(view.settings().get(k) for k in GIT_VIEW_SETTINGS)
+
+
+def sync_minimap(window: sublime.Window) -> None:
+    """The minimap is the window's, one for every group.  Off while any group
+    shows a view of this package in front; back on (if it was on) once none
+    does."""
+    ws = window.settings()
+    shown = any(is_git_view(window.active_view_in_group(g)) for g in range(window.num_groups()))
+    if shown:
+        if window.is_minimap_visible():
+            ws.set("git_tab.minimap_hidden", True)
+            window.set_minimap_visible(False)
+    elif ws.get("git_tab.minimap_hidden"):
+        ws.erase("git_tab.minimap_hidden")
+        window.set_minimap_visible(True)
+
+
+def hide_minimap(window: sublime.Window) -> None:
+    """Off now; the tab opening may not be in front yet."""
+    ws = window.settings()
+    if window.is_minimap_visible():
+        ws.set("git_tab.minimap_hidden", True)
+        window.set_minimap_visible(False)
+
+
+class GitTabListener(EventListener):
+    def on_selection_modified(self, view: sublime.View) -> None:
+        if view.settings().get(HISTORY_SETTING):
+            c = controller_for(view)
+            if c and view.sel() and not c.drawing:
+                row = view.rowcol(view.sel()[0].b)[0]
+                c.drawing = True
+                view.sel().clear()
+                c.drawing = False
+                c.select(row)
+
+    def on_activated(self, view: sublime.View) -> None:
+        window = view.window()
+        if window:
+            sync_minimap(window)
+
+    def on_hover(self, view: sublime.View, point: int, hover_zone: int) -> None:
+        if view.settings().get(HISTORY_SETTING):
+            c = controller_for(view)
+            if c:
+                c.hover(view.rowcol(point)[0])
+
+    def on_pre_close(self, view: sublime.View) -> None:
+        s = view.settings()
+        if not (s.get(HISTORY_SETTING) or s.get(PANEL_SETTING)):
+            return
+        window = view.window()
+        if not window:
+            return
+        c = controllers.pop(window.id(), None)
+
+        def after() -> None:
+            sublime.set_timeout(lambda: sync_minimap(window), 50)
+            for v in window.views():
+                if v.settings().get(HISTORY_SETTING) or v.settings().get(PANEL_SETTING):
+                    v.close()
+            saved = window.settings().get(LAYOUT_KEY)
+            if saved:
+                window.settings().erase(LAYOUT_KEY)
+                restore_layout(window, saved)
+        if not window.settings().get("git_tab.closing"):
+            window.settings().set("git_tab.closing", True)
+
+            def done() -> None:
+                after()
+                window.settings().erase("git_tab.closing")
+            sublime.set_timeout(done, 10)
+
+
+# Drawing
+
+def px(v: float) -> int:
+    return int(round(v))
+
+
+class Controller:
+    def __init__(self, window: sublime.Window, history: sublime.View, panel: sublime.View, data: Data) -> None:
+        self.window = window
+        self.history = history
+        self.panel = panel
+        self.data = data
+        self.commits = self._rows(data)
+        self.files: Dict[str, tuple] = {}
+        self.col = Colors(history)
+        self.shapes = graph(self.commits)
+        self.selected = 0
+        self.hovered = -1
+        self.widths = (0, 0)
+        self.history_phantoms = sublime.PhantomSet(history, "git_tab_graph")
+        self.panel_phantoms = sublime.PhantomSet(panel, "git_tab_panel")
+        self.links: Dict[str, callable] = {}
+        self.drawing = False
+        self.images: Dict[int, str] = {}
+        self.panel_fill = 0
+
+    @staticmethod
+    def _rows(data: Data) -> List[Commit]:
+        head = (data.head,) if data.head else ()
+        return [Commit(UNCOMMITTED, "Uncommitted changes", "", "", head)] + list(data.commits)
+
+    def set_data(self, data: Data, keep: bool = False) -> None:
+        was = self.commits[self.selected].hash if keep and self.selected < len(self.commits) else None
+        self.data = data
+        self.commits = self._rows(data)
+        self.files = {}
+        self.selected = next((i for i, c in enumerate(self.commits) if c.hash == was), 0)
+        self.hovered = -1
+        self.draw()
+
+    def files_of(self, c: Commit) -> tuple:
+        if c.files or not self.data.load_files:
+            return c.files
+        if c.hash not in self.files:
+            self.files[c.hash] = tuple(self.data.load_files(c.hash))  # type: ignore[operator]
+        return self.files[c.hash]
+
+    # Measures
+
+    @property
+    def k(self) -> float:
+        return (self.history.em_width() or CHAR) / CHAR
+
+    def tick(self) -> None:
+        if not (self.history.is_valid() and self.panel.is_valid()):
+            return
+        widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
+        if widths != self.widths:
+            self.draw()
+        elif abs(self.panel.viewport_extent()[1] - self.panel.layout_extent()[1]) > 2 and self.panel_fill >= 0:
+            self._fill_panel()
+        sublime.set_timeout(self.tick, 600)
+
+    def draw(self) -> None:
+        self.col = Colors(self.history)
+        v = self.history
+        pad = v.settings().get("git_tab.pad", 0) or 0
+        line = v.line_height() or 1
+        self.shapes = graph(self.commits, ((line - pad) / 2) / line, self.col.bg)
+        self.widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
+        self.draw_history()
+        self.draw_panel()
+
+    # The history
+    #
+    # Each line of the buffer is one blank.  Before it, a phantom with the
+    # row's piece of the graph; after it, a phantom link with the row itself
+    # (chips, subject, author, age), so the pointer over a row is the hand and
+    # the row paints its own tint, the line's padding included.  The buffer
+    # keeps no selection, so no caret shows: the keys move the selected row.
+
+    def draw_history(self) -> None:
+        v = self.history
+        self.drawing = True
+        try:
+            v.set_read_only(False)
+            v.run_command("git_tab_replace", {"text": "\n".join(" " for _ in self.commits)})
+            v.set_read_only(True)
+            v.sel().clear()
+        finally:
+            self.drawing = False
+        self.images: Dict[int, str] = {}
+        self._layout_columns()
+        first, last = self._visible_rows()
+        self._make_images(range(max(0, first - 5), min(len(self.commits), last + 10)))
+        self._phantoms()
+        self._fill_images_later()
+
+    def _layout_columns(self) -> None:
+        v = self.history
+        em = v.em_width() or CHAR
+        k = self.k
+        self.graph_px = px(GRAPH * k)
+        self.row_px = max(px(20 * em), self.widths[0] - self.graph_px - px(em))
+        cols = int(self.row_px / em)
+        date_w = max([11] + [len(c.age) for c in self.commits])
+        author_w = min(18, max([6] + [len(c.author) for c in self.commits]))
+        subject_w = cols - author_w - date_w - 2
+        if subject_w < 30:
+            author_w = max(8, author_w - (30 - subject_w))
+            subject_w = cols - author_w - date_w - 2
+        if subject_w < 12:
+            # Too narrow for an author: the subject and the age only.
+            author_w = 0
+            subject_w = cols - date_w - 2
+        if subject_w < 8:
+            date_w = 0
+            subject_w = cols - 1
+        self.cols = (max(4, subject_w), author_w, date_w)
+
+    def _visible_rows(self) -> Tuple[int, int]:
+        v = self.history
+        line = v.line_height() or 20
+        y = v.viewport_position()[1]
+        h = v.viewport_extent()[1] or 800
+        return int(y / line), int((y + h) / line) + 1
+
+    def _image(self, i: int) -> str:
+        k = self.k
+        v = self.history
+        w, h = self.graph_px * 2, int(round(v.line_height())) * 2
+        sized = tuple(self._sized(s, k) for s in self.shapes[i])
+        bg = self.col.selected if i == self.selected else self.col.hover if i == self.hovered else None
+        return drawn.graph_row(w, h, LANE * k * 2, LANE * k * 2, LINE_W * k * 2, DOT * k * 2, sized, bg)
+
+    def _make_images(self, rows) -> None:
+        for i in rows:
+            self.images[i] = self._image(i)
+
+    def _fill_images_later(self) -> None:
+        """The rows off screen get their pictures after the tab is up."""
+        generation = self.generation = getattr(self, "generation", 0) + 1
+        todo = [i for i in range(len(self.commits)) if i not in self.images]
+
+        def work() -> None:
+            for n in range(0, len(todo), 40):
+                if generation != self.generation or not self.history.is_valid():
+                    return
+                for i in todo[n:n + 40]:
+                    self.images[i] = self._image(i)
+            sublime.set_timeout(lambda: generation == self.generation and self._phantoms())
+        if todo:
+            sublime.set_timeout_async(work, 30)
+
+    def _row_html(self, i: int) -> str:
+        c = self.commits[i]
+        col = self.col
+        em = self.history.em_width() or CHAR
+        k = self.k
+        subject_w, author_w, date_w = self.cols
+        pad = self.history.settings().get("git_tab.pad", 0) or 0
+        bg = col.selected if i == self.selected else col.hover if i == self.hovered else ""
+        if c.hash == UNCOMMITTED:
+            n = len({p for _, p in self.data.staged + self.data.changes})
+            inner = '<span style="color: {};">Uncommitted&nbsp;changes</span>&nbsp;<span style="color: {};">{}</span>'.format(
+                col.fg, col.muted, n)
+        else:
+            chips, used = "", 0
+            for ref in c.refs:
+                if used + len(ref) + 1 > subject_w - 12:
+                    break
+                chips += ('<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>&nbsp;'
+                          .format(col.chip, col.fg, px(3 * k), px(2 * k), nb(ref)))
+                used += len(ref) + 2
+            subject = chips + '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.subject, subject_w - 2 - used)))
+            inner = cell(subject_w * em, subject)
+            if author_w:
+                inner += cell(author_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.author, author_w))))
+            if date_w:
+                inner += cell(date_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(c.age)), "right")
+        return (
+            '<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.history) + '">'
+            '<a href="{i}" style="text-decoration: none; display: block; width: {w}px; padding-bottom: {pb}px;{bg}">'
+            '{inner}</a></body>'
+        ).format(i=i, w=self.row_px, pb=pad, bg=" background-color: {};".format(bg) if bg else "", inner=inner)
+
+    def _phantoms(self) -> None:
+        v = self.history
+        w, h = self.graph_px, int(round(v.line_height()))
+        blank = drawn.graph_row(w * 2, h * 2, 1, 1, 1, 1, (), None)
+        out = []
+        for i in range(len(self.commits)):
+            uri = self.images.get(i, blank)
+            graph_html = ('<body style="margin: 0; padding: 0; background-color: transparent;"><a href="{}" style="text-decoration: none;">'
+                          '<img src="{}" width="{}" height="{}"></a></body>').format(i, uri, w, h)
+            out.append(sublime.Phantom(sublime.Region(v.text_point(i, 0)), graph_html, sublime.LAYOUT_INLINE,
+                                       lambda href: self.select(int(href))))
+            out.append(sublime.Phantom(sublime.Region(v.text_point(i, 1)), self._row_html(i), sublime.LAYOUT_INLINE,
+                                       lambda href: self.select(int(href))))
+        self.history_phantoms.update(out)
+        sublime.set_timeout(self._left_edge, 0)
+
+    def _left_edge(self) -> None:
+        """The rows fit the view: never leave it scrolled sideways."""
+        v = self.history
+        x, y = v.viewport_position()
+        if x:
+            v.set_viewport_position((0, y), False)
+
+    @staticmethod
+    def _sized(shape: tuple, k: float) -> tuple:
+        if shape[0] == "disc":
+            return ("disc", shape[1], DOT * k * 2, shape[3])
+        if shape[0] == "ring":
+            return ("ring", shape[1], RING * k * 2, shape[3], shape[4])
+        return shape
+
+    def select(self, row: int) -> None:
+        row = max(0, min(row, len(self.commits) - 1))
+        if row == self.selected:
+            return
+        old = self.selected
+        self.selected = row
+        self.hovered = -1
+        for i in (old, row):
+            self.images[i] = self._image(i)
+        self._phantoms()
+        self.history.show(self.history.text_point(row, 0), False)
+        self.draw_panel()
+
+    def move(self, delta: int) -> None:
+        self.select(self.selected + delta)
+
+    def hover(self, row: int) -> None:
+        if row != self.hovered:
+            old = self.hovered
+            self.hovered = row
+            for i in (old, row):
+                if 0 <= i < len(self.commits):
+                    self.images[i] = self._image(i)
+            self._phantoms()
+
+    # The panel
+
+    def href(self, fn) -> str:
+        key = str(len(self.links))
+        self.links[key] = fn
+        return key
+
+    def draw_panel(self) -> None:
+        v = self.panel
+        self.links = {}
+        if v.size() != 0:
+            v.run_command("git_tab_replace", {"text": ""})
+        k = self.k
+        width = self.widths[1] or 400
+        cw = max(px(220 * k), width - px((PAD_L + PAD_R) * k))
+        c = self.commits[self.selected]
+        inner = self._scm(k, cw) if c.hash == UNCOMMITTED else self._commit(c, k, cw)
+        # Sublime dims a group that is not focused, and the panel seldom is;
+        # a phantom is not dimmed, so the panel paints the editor's background
+        # itself, down to the bottom of the view (fill: measured below).
+        html = ('<body style="margin: 0; padding: 0; background-color: {bg};' + font_css(self.panel)
+                + '"><div style="width: {w}px; padding-left: {pl}px; background-color: {bg};">{inner}{fill}</div>'
+                '</body>').format(bg=self.col.bg, w=width - px(PAD_L * k), pl=px(PAD_L * k), inner=inner,
+                                  fill=self.gap_px(self.panel_fill) if self.panel_fill > 0 else "")
+        self.panel_phantoms.update([sublime.Phantom(sublime.Region(0), html, sublime.LAYOUT_INLINE, self._navigate)])
+        sublime.set_timeout(self._fill_panel, 40)
+
+    def _fill_panel(self) -> None:
+        v = self.panel
+        if not v.is_valid():
+            return
+        want = v.viewport_extent()[1]
+        have = v.layout_extent()[1]
+        extra = int(want - have)
+        if extra > 2 or (self.panel_fill > 0 and extra < -2):
+            self.panel_fill = max(0, self.panel_fill + extra)
+            self.draw_panel()
+
+    def _unstage_all(self) -> None:
+        actions.unstage_all(self.window, self.data.repo)
+
+    def _stage_all(self) -> None:
+        actions.stage_all(self.window, self.data.repo)
+
+    def _discard_all(self) -> None:
+        actions.discard_all(self.window, self.data.repo)
+
+    def _left_group(self) -> int:
+        return self.window.get_view_index(self.history)[0]
+
+    def _open_changes(self, path: str, staged: bool) -> None:
+        from . import diff
+        sublime.set_timeout(lambda: diff.open_changes(self.window, self.data.repo, self._left_group(),
+                                                      path=path, staged=staged))
+
+    def _open_merge(self, path: str) -> None:
+        from . import merge
+        sublime.set_timeout(lambda: merge.open_merge(self.window, self.data.repo, self._left_group(), path))
+
+    def _open_commit_file(self, commit: str, path: str) -> None:
+        from . import diff
+        sublime.set_timeout(lambda: diff.open_changes(self.window, self.data.repo, self._left_group(),
+                                                      path=path, commit=commit))
+
+    def _navigate(self, href: str) -> None:
+        fn = self.links.get(href)
+        if fn:
+            fn()
+
+    # Pieces of the panel.  A box drawn with padding overflows the line it is
+    # on, so each one says how far (`over`), and the space before it makes room.
+
+    def _lh(self) -> float:
+        """The height of a line of text in the panel, its line padding left out."""
+        v = self.panel
+        s = v.settings()
+        padding = (s.get("line_padding_top", 0) or 0) + (s.get("line_padding_bottom", 0) or 0)
+        return max(10, (v.line_height() or 18) - padding)
+
+    def img(self, name: str, color: str, size: float, drop: float = 2.6) -> str:
+        s = px(size)
+        return '<img src="{}" width="{}" height="{}">'.format(drawn.icon(name, color, s * 2, drop), s, s)
+
+    def box(self, inner: str, width: int, height: float, bg: str, border: Optional[str], color: str,
+            align: str = "center", pad_left: int = 0, href: str = "", radius: float = RADIUS,
+            block: bool = False) -> Tuple[str, int]:
+        """A button `height` tall.  `block` for one that spans the panel: a block
+        paints its vertical padding, an inline box overflows its line with it
+        (`over`, which the space before and after makes room for)."""
+        lh = self._lh()
+        bw = 1 if border else 0
+        pad_v = max(0, px((height - lh) / 2) - bw)
+        style = (
+            "display: {d}; width: {w}px; text-align: {a}; background-color: {bg}; color: {c};"
+            " border-radius: {r}px; padding: {pv}px 0 {pv}px {pl}px; text-decoration: none;{b}"
+        ).format(d="block" if block else "inline-block", w=width - 2 * bw - pad_left, a=align, bg=bg, c=color,
+                 r=px(radius * self.k), pv=pad_v, pl=pad_left, b=" border: 1px solid {};".format(border) if border else "")
+        tag = "a" if href else "span"
+        link = ' href="{}"'.format(href) if href else ""
+        return '<{t}{l} style="{s}">{i}</{t}>'.format(t=tag, l=link, s=style, i=inner), (0 if block else pad_v + bw)
+
+    def row_pad(self) -> int:
+        """Half the editor's line padding: a file row is as tall as a line of the editor."""
+        prefs = sublime.load_settings("Preferences.sublime-settings")
+        return int(((prefs.get("line_padding_top", 0) or 0) + (prefs.get("line_padding_bottom", 0) or 0)) / 2)
+
+    def file_row(self, inner: str) -> str:
+        p = self.row_pad()
+        return '<div style="padding-top: {0}px; padding-bottom: {0}px;">{1}</div>'.format(p, inner)
+
+    def gap_px(self, n: float) -> str:
+        if n <= 0:
+            return ""
+        return '<div style="font-size: {0}px; line-height: {0}px;">&nbsp;</div>'.format(max(1, px(n)))
+
+    def hspace(self, width: float) -> str:
+        return '<span style="display: inline-block; width: {}px;">&nbsp;</span>'.format(max(1, px(width)))
+
+    def _scm(self, k: float, cw: int) -> str:
+        lh = self._lh()
+        out: List[str] = []
+        over_prev = 0
+
+        def place(html: str, over: int, gap: float) -> None:
+            nonlocal over_prev
+            out.append(self.gap_px(over_prev + gap + over))
+            out.append("<div>{}</div>".format(html))
+            over_prev = over
+
+        # The branch, centered 21.5 from the top.
+        branch = self.img("branch", self.col.strong, ICON * k * 1.05) + self.hspace(9 * k)
+        upstream = '<span style="color: {};"> → {}</span>'.format(self.col.muted, escape(self.data.upstream))
+        room = int((cw - 23 * k) / (self.history.em_width() or CHAR))
+        name = self.data.branch
+        up_room = room - len(name) - 3
+        if up_room >= 6 and self.data.upstream:
+            upstream = '<span style="color: {};"> → {}</span>'.format(self.col.muted, escape(fit(self.data.upstream, up_room)))
+        else:
+            upstream = ""
+            name = fit(name, room)
+        place(branch + escape(name) + upstream, 0, 21.5 * k - lh / 2)
+
+        # Commit.
+        commit, over2 = self.box(self.img("check", WHITE, ICON * k) + "&nbsp;Commit", cw, COMMIT_H * k, PURPLE,
+                                 None, WHITE, href=self.href(lambda: actions.commit(self.window, self.data.repo)),
+                                 block=True)
+        place(commit, over2, 14 * k)
+
+        # Pull, Push, Fetch.
+        third = (cw - 2 * px(GAP * k)) // 3
+        buttons = []
+        for icon_name, label in (("pull", "Pull"), ("push", "Push"), ("fetch", "Fetch")):
+            b, over3 = self.box(self.img(icon_name, self.col.on_soft, ICON * k) + "&nbsp;" + label, third, BUTTON_H * k,
+                                self.col.soft, None, self.col.on_soft,
+                                href=self.href(lambda label=label: actions.remote(self.window, self.data.repo, label.lower())))
+            buttons.append(b)
+        place(self.hspace(GAP * k).join(buttons), over3, GAP * k)
+
+        reset, over4 = self.box(self.img("reset", self.col.on_danger, ICON * k) + "&nbsp;Reset All Changes", cw, BUTTON_H * k,
+                                self.col.danger_bg, None, self.col.on_danger,
+                                href=self.href(lambda: actions.reset_all(self.window, self.data.repo)), block=True)
+        place(reset, over4, GAP * k)
+
+        # The file groups: a header 24 below the buttons, rows 25.5 apart.
+        first = True
+        # Conflicted files get a section of their own, first.
+        conflicts = [f for f in self.data.changes if f[0] == "C"]
+        changes = [f for f in self.data.changes if f[0] != "C"]
+        for title, files, header_icons in (
+            ("MERGE CONFLICTS", conflicts, [("plus", "Mark all resolved (stage them)",
+                                             lambda: actions.stage(self.window, self.data.repo, [p for _, p in conflicts]))]),
+            ("STAGED CHANGES", self.data.staged, [("minus", "Unstage all", self._unstage_all)]),
+            ("CHANGES", changes, [("discard", "Discard all", self._discard_all),
+                                  ("plus", "Stage all", self._stage_all)]),
+        ):
+            if not files:
+                continue
+            gap = 24 * k - lh / 2 if first else 33 * k - ROW * k / 2 - lh / 2
+            first = False
+            icons = self.hspace(14 * k).join(
+                '<a href="{}" title="{}" style="text-decoration: none;">{}</a>'.format(
+                    self.href(fn), t, self.img(n, self.col.strong, ICON * k * 1.1))
+                for n, t, fn in header_icons)
+            icons_w = px(len(header_icons) * ICON * k * 1.1 + (len(header_icons) - 1) * 14 * k + 10 * k)
+            count = '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
+                self.col.count, "#3a3a3a", px(7 * k), px(4 * k), len(files))
+            header = (cell(cw - icons_w, '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(self.col.muted, title, count))
+                      + cell(icons_w, icons, "right"))
+            place(header, 0, gap)
+            for i, (letter, path) in enumerate(files):
+                color = MODIFIED if letter == "M" else UNTRACKED if letter == "U" else DELETED if letter in "DC" else ADDED
+                staged = title == "STAGED CHANGES"
+                em = self.history.em_width() or CHAR
+                room = int((cw - 18.5 * k) / em) - 1
+                row = (cell(px(18.5 * k) * 1.0, '<span style="color: {};">{}</span>'.format(color, letter))
+                       + '<a href="{}" title="{}" style="text-decoration: none; color: {};">{}</a>'.format(
+                           self.href((lambda p=path: self._open_merge(p)) if title == "MERGE CONFLICTS"
+                                     else (lambda p=path, st=staged: self._open_changes(p, st))), escape(path, quote=True),
+                           self.col.fg, nb(cut_path(path, room))))
+                out.append(self.gap_px(over_prev + (6 * k if i == 0 else 0)))
+                over_prev = 0
+                out.append(self.file_row(row))
+        out.append(self.gap_px(over_prev + 30 * k))
+        return "".join(out)
+
+    def _commit(self, c: Commit, k: float, cw: int) -> str:
+        lh = self._lh()
+        em = self.history.em_width() or CHAR
+        chars = int(cw / em)
+        out = [self.gap_px(20 * k - lh / 2)]
+        out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
+            escape(line) for line in wrap(c.subject, chars))))
+        out.append(self.gap_px(8 * k))
+        meta = "{} · {} · {}".format(c.hash[:8], c.author, c.age)
+        out.append('<div style="color: {};">{}</div>'.format(self.col.muted, escape(fit(meta, chars))))
+        if c.refs:
+            out.append(self.gap_px(8 * k))
+            out.append("<div>{}</div>".format("&nbsp;".join(
+                '<span style="background-color: {}; color: #3a3a3a; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
+                    self.col.chip, px(3 * k), px(4 * k), escape(r)) for r in c.refs)))
+        if c.body:
+            out.append(self.gap_px(14 * k))
+            out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
+                escape(line) for line in wrap(c.body, chars))))
+        files = self.files_of(c)
+        added = sum(f[2] for f in files)
+        deleted = sum(f[3] for f in files)
+        out.append(self.gap_px(24 * k))
+        n = len(files)
+        summary = '<span style="color: {};">{} FILE{} CHANGED</span>&nbsp;&nbsp;<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
+            self.col.muted, n, "" if n == 1 else "S", ADDED, added, DELETED, deleted)
+        out.append("<div>{}</div>".format(summary))
+        stat_w = px(9 * em)
+        for status, path, a, d in files:
+            out.append(self.gap_px(6 * k) if status == files[0][0] and path == files[0][1] else "")
+            color = MODIFIED if status == "M" else ADDED if status == "A" else DELETED
+            name_room = int((cw - 18.5 * k - stat_w) / em) - 1
+            row = (cell(px(18.5 * k), '<span style="color: {};">{}</span>'.format(color, status))
+                   + cell(cw - px(18.5 * k) - stat_w, '<a href="{}" style="text-decoration: none; color: {};">{}</a>'.format(
+                       self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p)), self.col.fg,
+                       escape(fit(path, name_room))))
+                   + cell(stat_w, '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
+                       ADDED, a, DELETED, d), "right"))
+            out.append(self.file_row(row))
+        out.append(self.gap_px(30 * k))
+        return "".join(out)
+
+
+class Colors:
+    """The panel's and the graph's colors, from the editor's color scheme."""
+
+    def __init__(self, view: sublime.View) -> None:
+        style = view.style()
+        bg = drawn.hex_rgb(style.get("background", "#ffffff")[:7])
+        fg = drawn.hex_rgb(style.get("foreground", "#000000")[:7])
+        self.bg = hexc(bg)
+        self.fg = hexc(fg)
+        self.muted = hexc(mixc(fg, bg, 0.62))
+        self.placeholder = hexc(mixc(fg, bg, 0.5))
+        self.border = hexc(mixc(fg, bg, 0.16))
+        self.button_bg = hexc(mixc(fg, bg, 0.025))
+        self.box_bg = self.bg
+        self.count = hexc(mixc(fg, bg, 0.10))
+        self.chip = hexc(mixc(drawn.hex_rgb(CHIP_RGBA[0]), bg, CHIP_RGBA[1]))
+        self.selected = hexc(mixc(drawn.hex_rgb(SELECTED_RGBA[0]), bg, SELECTED_RGBA[1]))
+        self.hover = hexc(mixc(drawn.hex_rgb(HOVER_RGBA[0]), bg, HOVER_RGBA[1]))
+        # Icons and button labels: the text color, darkened (or lightened on a
+        # dark page) until it reads at 7:1 on the page.
+        self.strong = hexc(strong(fg, bg, 7.0))
+        self.active = hexc(mixc(drawn.hex_rgb("#7350a8"), bg, 0.30))
+        # Filled buttons: a soft fill for the everyday ones, a pale red for
+        # what throws work away, a pale green for staging; each with a text
+        # color of its own family that reads at 5.5:1 on its fill.
+        self.soft = hexc(mixc(fg, bg, 0.12))
+        soft = mixc(fg, bg, 0.12)
+        danger = mixc(drawn.hex_rgb("#cf222e"), bg, 0.13)
+        success = mixc(drawn.hex_rgb("#2da44e"), bg, 0.16)
+        self.danger_bg, self.success_bg = hexc(danger), hexc(success)
+        self.on_soft = hexc(strong(fg, soft, 7.0))
+        self.on_danger = hexc(strong(drawn.hex_rgb("#cf222e"), danger, 5.5))
+        self.on_success = hexc(strong(drawn.hex_rgb("#1a7f37"), success, 5.5))
+
+
+def _lum(c) -> float:
+    def ch(v: float) -> float:
+        v = v / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+
+
+def contrast(a, b) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def strong(fg, bg, ratio: float):
+    toward = (0, 0, 0) if _lum(bg) > 0.4 else (255, 255, 255)
+    c = fg
+    for _ in range(30):
+        if contrast(c, bg) >= ratio:
+            break
+        c = mixc(toward, c, 0.1)
+    return c
+
+
+def font_css(view: sublime.View) -> str:
+    """Phantoms draw the font's family but not its weight: name the editor's
+    font itself (UbuntuSansMono-Medium, say) so they match the text."""
+    face = view.settings().get("font_face")
+    return " font-family: '{}';".format(face) if face else ""
+
+
+def mixc(a, b, t: float):
+    return tuple(x * t + y * (1 - t) for x, y in zip(a, b))
+
+
+def hexc(c) -> str:
+    return "#" + "".join("{:02x}".format(max(0, min(255, int(round(v))))) for v in c)
+
+
+class git_tab_replace(TextCommand):
+    def run(self, edit, text: str) -> None:
+        self.view.replace(edit, sublime.Region(0, self.view.size()), text)
+
+
+__all__ += ("git_tab_replace",)
+
+
+def nb(text: str) -> str:
+    """Escaped, its blanks non-breaking: a cell's text must never wrap."""
+    return escape(text).replace(" ", "&nbsp;")
+
+
+def cell(width: float, inner: str, align: str = "left") -> str:
+    return '<span style="display: inline-block; width: {}px; text-align: {};">{}</span>'.format(
+        px(width), align, inner)
+
+
+def cut_path(path: str, n: int) -> str:
+    """`path` in `n` characters: the file name kept whole, the folders cut in
+    the middle ("internal/…/home.go")."""
+    if len(path) <= n:
+        return path
+    base = path.rsplit("/", 1)[-1]
+    if len(base) + 2 >= n:
+        return fit(base, max(4, n))
+    head = n - len(base) - 2
+    return path[:head] + "…/" + base
+
+
+def fit(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:max(1, n - 1)] + "…"
+
+
+def pad(s: str, n: int) -> str:
+    return s + " " * max(0, n - len(s))
+
+
+def wrap(s: str, n: int) -> List[str]:
+    out, line = [], ""
+    for word in s.split():
+        if line and len(line) + 1 + len(word) > n:
+            out.append(line)
+            line = word
+        else:
+            line = (line + " " + word).strip()
+    if line:
+        out.append(line)
+    return out or [""]

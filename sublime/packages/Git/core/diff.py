@@ -1,0 +1,907 @@
+"""
+The Changes tab: a file's changes (or every changed file's) as rhun shows
+them.  On top, the toolbar: unified or side by side, every file or one, the
+previous and next block, "1 of 4 files, not staged +570 -3", Stage All and
+Commit.  Each file has a header with its path, open, restore and stage (or
+unstage); each block of changes a header with restore and stage.
+
+The code lines are the buffer's text, so they keep the file's syntax colors;
+everything else is phantoms: the toolbar on the first line, the headers as
+blocks between lines, and at the start of each code line its numbers and
++/- marker, tinted like the line.  Added and deleted lines are tinted with
+scopes of a copy of the user's color scheme (scheme.py).
+
+    git_tab_changes {"staged": false, "path": null}
+"""
+from __future__ import annotations
+import os
+import re
+from html import escape
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+
+import sublime
+from sublime_plugin import EventListener, TextCommand, WindowCommand
+
+from . import actions, drawn
+from .history import CHAR, Colors, cell, fit, nb, px
+from .runner import Git, repo_for_window
+from .scheme import scheme_with_rules
+
+__all__ = (
+    "git_tab_changes",
+    "git_tab_changes_key",
+    "git_tab_changes_replace",
+    "GitTabChangesListener",
+)
+
+SETTING = "git_tab.changes"
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
+ICON = 17.0
+PILL_ICON = 13.0     # in the box on a changed line: no taller than the text
+ACTIVE = ("#7350a8", 0.22)      # a pressed toggle
+FILE_HEADER = ("#7350a8", 0.10)
+ADDED_GUTTER = ("#2da44e", 0.15)
+ADDED_LINE = ("#2da44e", 0x26 / 255)       # as scheme.py's git.tab.added
+DELETED_LINE = ("#cf222e", 0x1f / 255)     # as scheme.py's git.tab.deleted
+DELETED_GUTTER = ("#cf222e", 0.12)
+
+
+# The diff
+
+class Hunk(NamedTuple):
+    header: str
+    old_start: int
+    new_start: int
+    lines: List[Tuple[str, str]]      # (" " | "-" | "+" | "\\", text)
+
+    def patch(self) -> str:
+        return self.header + "\n" + "".join(tag + text + "\n" for tag, text in self.lines)
+
+
+class FileDiff(NamedTuple):
+    path: str
+    old_path: Optional[str]
+    head: str                         # "diff --git" up to the first hunk
+    hunks: List[Hunk]
+    untracked: bool
+    binary: bool
+    added: int
+    deleted: int
+    conflicted: bool = False
+
+
+def parse_diff(text: str) -> List[FileDiff]:
+    files: List[FileDiff] = []
+    for block in re.split(r"^(?=diff --git )", text, flags=re.M):
+        if not block.startswith("diff --git "):
+            continue
+        lines = block.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        head: List[str] = []
+        i = 0
+        while i < len(lines) and not lines[i].startswith("@@"):
+            head.append(lines[i])
+            i += 1
+        path = old_path = None
+        binary = False
+        for h in head:
+            if h.startswith("+++ "):
+                path = h[4:].split("\t")[0]
+                path = path[2:] if path.startswith("b/") else path
+            elif h.startswith("--- "):
+                old = h[4:].split("\t")[0]
+                old_path = old[2:] if old.startswith("a/") else None
+            elif h.startswith("rename to "):
+                path = h[len("rename to "):]
+            elif h.startswith("rename from "):
+                old_path = h[len("rename from "):]
+            elif h.startswith("Binary files"):
+                binary = True
+        if path in (None, "/dev/null"):
+            m = re.match(r"diff --git a/(.*) b/(.*)", head[0])
+            path = (old_path if path == "/dev/null" else None) or (m.group(2) if m else "?")
+        hunks: List[Hunk] = []
+        added = deleted = 0
+        while i < len(lines):
+            m = HUNK_RE.match(lines[i])
+            if not m:
+                i += 1
+                continue
+            header = lines[i]
+            i += 1
+            body: List[Tuple[str, str]] = []
+            while i < len(lines) and not lines[i].startswith("@@"):
+                line = lines[i]
+                tag, rest = line[:1], line[1:]
+                if tag and tag in " -+\\":
+                    body.append((tag, rest))
+                    added += tag == "+"
+                    deleted += tag == "-"
+                i += 1
+            hunks.append(Hunk(header, int(m.group(1)), int(m.group(3)), body))
+        files.append(FileDiff(path, old_path if old_path != path else None, "\n".join(head) + "\n",
+                              hunks, False, binary, added, deleted))
+    return files
+
+
+def untracked_diff(repo: str, path: str) -> FileDiff:
+    try:
+        with open(os.path.join(repo, path), "rb") as fh:
+            raw = fh.read(512 * 1024)
+    except OSError:
+        raw = b""
+    if b"\0" in raw[:8000]:
+        return FileDiff(path, None, "", [], True, True, 0, 0)
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    head = "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n".format(path)
+    hunk = Hunk("@@ -0,0 +1,{} @@".format(len(lines)), 0, 1, [("+", l) for l in lines])
+    return FileDiff(path, None, head, [hunk] if lines else [], True, False, len(lines), 0)
+
+
+# Opening
+
+controllers: Dict[int, "Changes"] = {}
+lefts: Dict[int, "Changes"] = {}      # the "Before" view of a side by side tab -> its tab
+
+
+def pairs(lines: List[Tuple[str, str]]):
+    """Rows of the side by side layout: what went next to what came, context on both sides."""
+    out = []
+    i = 0
+    while i < len(lines):
+        tag, text = lines[i]
+        if tag == " ":
+            out.append(((" ", text), (" ", text)))
+            i += 1
+        elif tag == "\\":
+            i += 1
+        else:
+            dels, adds = [], []
+            while i < len(lines) and lines[i][0] in "-\\":
+                if lines[i][0] == "-":
+                    dels.append(lines[i][1])
+                i += 1
+            while i < len(lines) and lines[i][0] in "+\\":
+                if lines[i][0] == "+":
+                    adds.append(lines[i][1])
+                i += 1
+            for n in range(max(len(dels), len(adds))):
+                out.append((("-", dels[n]) if n < len(dels) else (None, ""),
+                            ("+", adds[n]) if n < len(adds) else (None, "")))
+    return out
+
+
+def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[str] = None,
+                 staged: bool = False, commit: Optional[str] = None) -> None:
+    view = next((v for v in window.views() if v.settings().get(SETTING)), None)
+    if view is None:
+        window.focus_group(group)
+        view = window.new_file()
+        s = view.settings()
+        s.set(SETTING, True)
+        prefs = sublime.load_settings("Preferences.sublime-settings")
+        pad = int(prefs.get("line_padding_top", 0) or 0) + int(prefs.get("line_padding_bottom", 0) or 0)
+        for key, value in {
+            "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False, "word_wrap": False,
+            "highlight_line": False, "scroll_past_end": False, "rulers": [], "draw_white_space": "none",
+            "spell_check": False, "line_padding_top": 0, "line_padding_bottom": pad, "git_tab.pad": pad,
+            "translate_tabs_to_spaces": True, "tab_size": 4, "mini_diff": False, "show_definitions": False,
+            "auto_complete": False, "draw_minimap_border": False, "git_tab.repo": repo,
+            # Not a file: language servers keep away (LSP skips views marked repl).
+            "repl": True,
+        }.items():
+            s.set(key, value)
+        scheme = scheme_with_rules(view)
+        if scheme:
+            s.set("color_scheme", scheme)
+        view.set_scratch(True)
+        view.set_read_only(True)
+        controllers[view.id()] = Changes(window, view)
+    window.focus_view(view)
+    from .history import hide_minimap
+    hide_minimap(window)
+    c = controllers.get(view.id())
+    if c is None:
+        c = controllers[view.id()] = Changes(window, view)
+    c.repo = repo
+    c.staged = staged
+    c.commit = commit
+    c.path = path
+    c.one = path is not None
+    c.load(top=True)
+
+
+def refresh_all(window: sublime.Window) -> None:
+    for v in window.views():
+        c = controllers.get(v.id())
+        if c:
+            c.load()
+
+
+class git_tab_changes(WindowCommand):
+    """The Changes tab for the window's repository: what is not staged, or with
+    `staged` what is."""
+
+    def run(self, staged: bool = False, path: Optional[str] = None) -> None:
+        repo = repo_for_window(self.window)
+        if not repo:
+            sublime.status_message("Not in a git repository")
+            return
+        open_changes(self.window, repo, self.window.active_group(), path=path, staged=staged)
+
+
+class git_tab_changes_key(TextCommand):
+    def run(self, edit, action: str) -> None:
+        c = controllers.get(self.view.id())
+        if c:
+            c.key(action)
+
+
+class git_tab_changes_replace(TextCommand):
+    def run(self, edit, text: str) -> None:
+        self.view.set_read_only(False)
+        self.view.replace(edit, sublime.Region(0, self.view.size()), text)
+        self.view.set_read_only(True)
+        self.view.sel().clear()
+        self.view.sel().add(0)
+
+
+class GitTabChangesListener(EventListener):
+    def on_close(self, view: sublime.View) -> None:
+        c = controllers.pop(view.id(), None)
+        if c and c.left and c.left.is_valid():
+            c.left.close()
+        owner = lefts.pop(view.id(), None)
+        if owner and owner.left is not None and owner.left.id() == view.id():
+            # The "Before" side closed by hand: back to one column.
+            owner.left = None
+            owner.split = False
+            if owner.view.is_valid():
+                sublime.set_timeout(owner.draw, 10)
+
+    def on_activated_async(self, view: sublime.View) -> None:
+        c = controllers.get(view.id())
+        if c and c.files is not None:
+            c.load()
+
+
+# The tab
+
+class Row(NamedTuple):
+    tag: str          # " ", "+", "-"
+    file: int
+    hunk: int
+    old: int
+    new: int
+
+
+class Changes:
+    def __init__(self, window: sublime.Window, view: sublime.View) -> None:
+        self.window = window
+        self.view = view
+        self.repo = ""
+        self.staged = False
+        self.commit: Optional[str] = None
+        self.path: Optional[str] = None
+        self.one = True
+        self.files: Optional[List[FileDiff]] = None
+        self.names: List[str] = []
+        self.rows: List[Optional[Row]] = []
+        self.hunk_rows: List[int] = []
+        self.links: Dict[str, Callable[[], None]] = {}
+        self.phantoms = sublime.PhantomSet(view, "git_tab_changes")
+        self.width = 0
+        self.ticking = False
+        self.split = bool(sublime.load_settings("Git.sublime-settings").get("changes_side_by_side", False))
+        self.left: Optional[sublime.View] = None
+        self.left_phantoms: Optional[sublime.PhantomSet] = None
+        self.syncing = False
+        self.last_y = (-1.0, -1.0)
+
+    @property
+    def read_only(self) -> bool:
+        return bool(self.commit)
+
+    # Reading
+
+    def load(self, top: bool = False) -> None:
+        sublime.set_timeout_async(lambda: self._load(top))
+
+    def _load(self, top: bool) -> None:
+        git = Git(self.repo)
+        base = ["diff", "--no-color", "--no-ext-diff", "-U3", "--find-renames"]
+        if self.commit:
+            base = ["show", "--format=", "--no-color", "--no-ext-diff", "-U3", "--find-renames",
+                    "--first-parent", "-m", self.commit]
+            names = git.run("show", "--format=", "--name-only", "--first-parent", "-m", self.commit).split("\n")
+        else:
+            if self.staged:
+                base.append("--cached")
+            names = git.run(*(["diff", "--name-only"] + (["--cached"] if self.staged else []))).split("\n")
+            if not self.staged:
+                names += git.run("ls-files", "--others", "--exclude-standard").split("\n")
+        names = sorted({n for n in names if n}, key=str.lower)
+        if self.path and self.path not in names and names:
+            self.path = names[0] if self.one else self.path
+        only = [self.path] if self.one and self.path else []
+        files = parse_diff(git.run(*base, *(["--"] + only if only else [])))
+        if not self.staged and not self.commit:
+            # A conflicted file's diff is a combined one: show it against HEAD,
+            # its conflict markers and all.
+            conflicts = [n for n in git.run("diff", "--name-only", "--diff-filter=U").split("\n") if n]
+            if only:
+                conflicts = [c for c in conflicts if c in only]
+            if conflicts:
+                files = [f for f in files if f.path not in conflicts]
+                files += [f._replace(conflicted=True) for f in parse_diff(
+                    git.run("diff", "--no-color", "--no-ext-diff", "-U3", "HEAD", "--", *conflicts))]
+            untracked = set(git.run("ls-files", "--others", "--exclude-standard", "-z", *(["--"] + only if only else []))
+                            .split("\0")) - {""}
+            files += [untracked_diff(self.repo, p) for p in sorted(untracked)]
+        files.sort(key=lambda f: f.path.lower())
+        sublime.set_timeout(lambda: self._show(files, names, top))
+
+    def _show(self, files: List[FileDiff], names: List[str], top: bool) -> None:
+        if not self.view.is_valid():
+            return
+        self.files = files
+        self.names = names
+        title = os.path.basename(self.path) if self.one and self.path else "Changes"
+        self.view.set_name(("Commit " + self.commit[:8] + ": " if self.commit else "") + title
+                           if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
+        if self.one and self.path:
+            syntax = sublime.find_syntax_for_file(self.path)
+            if syntax and self.view.settings().get("syntax") != syntax.path:
+                self.view.assign_syntax(syntax)
+        position = self.view.viewport_position()
+        self.draw()
+        if self.split:
+            self._show_both()
+        if top:
+            self.view.set_viewport_position((0, 0), False)
+            # Again once the phantoms are laid out: they move what "the top" is.
+            sublime.set_timeout(lambda: self.view.set_viewport_position((0, 0), False), 60)
+        else:
+            self.view.set_viewport_position(position, False)
+        if not self.ticking:
+            self.ticking = True
+            sublime.set_timeout(self._tick, 600)
+
+    def _tick(self) -> None:
+        if not self.view.is_valid():
+            return
+        if int(self.view.viewport_extent()[0]) != self.width and self.files is not None:
+            self.draw()
+        sublime.set_timeout(self._tick, 600)
+
+    # Drawing
+
+    def col(self) -> Colors:
+        return Colors(self.view)
+
+    def tint(self, rgba: Tuple[str, float]) -> str:
+        bg = drawn.hex_rgb(self.view.style().get("background", "#ffffff")[:7])
+        c = drawn.hex_rgb(rgba[0])
+        return "#" + "".join("{:02x}".format(int(round(a * rgba[1] + b * (1 - rgba[1])))) for a, b in zip(c, bg))
+
+    def href(self, fn: Callable[[], None]) -> str:
+        key = str(len(self.links))
+        self.links[key] = fn
+        return key
+
+    def _navigate(self, href: str) -> None:
+        fn = self.links.get(href)
+        if fn:
+            sublime.set_timeout(fn)
+
+    def img(self, name: str, color: str, size: float = ICON) -> str:
+        s = px(size * self.k)
+        return '<img src="{}" width="{}" height="{}">'.format(drawn.icon(name, color, s * 2, 2.6), s, s)
+
+    def icon(self, name: str, title: str, fn: Callable[[], None], active: bool = False,
+             size: float = ICON, pad_v: float = 3) -> str:
+        col = self.col()
+        bg = " background-color: {};".format(col.active) if active else ""
+        return ('<a href="{}" title="{}" style="text-decoration: none; padding: {}px {}px; border-radius: {}px;{}">{}</a>'
+                .format(self.href(fn), escape(title), px(pad_v * self.k), px(5 * self.k), px(4 * self.k), bg,
+                        self.img(name, col.strong, size)))
+
+    def button(self, label: str, fn: Callable[[], None], kind: str = "soft") -> str:
+        """A filled button: "soft" (neutral), "success" (pale green), "primary" (solid purple)."""
+        col = self.col()
+        bg, fg = {
+            "success": (col.success_bg, col.on_success),
+            "primary": ("#7350a8", "#ffffff"),
+        }.get(kind, (col.soft, col.on_soft))
+        # The border is the fill: the button keeps the size it had with an outline.
+        return ('<a href="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
+                ' border-radius: {}px; padding: {}px {}px;">{}</a>'.format(
+                    self.href(fn), fg, bg, bg, px(4 * self.k), px(3 * self.k), px(8 * self.k), nb(label)))
+
+    @property
+    def k(self) -> float:
+        return (self.view.em_width() or CHAR) / CHAR
+
+    def draw(self) -> None:
+        if self.split:
+            self._draw_split()
+            return
+        if self.left and self.left.is_valid():
+            left, self.left = self.left, None
+            left.close()
+        self._draw_unified()
+
+    def _draw_unified(self) -> None:
+        v = self.view
+        files = self.files or []
+        em = v.em_width() or CHAR
+        k = self.k
+        self.width = int(v.viewport_extent()[0])
+        W = max(px(30 * em), self.width - 2)
+        self.links = {}
+        col = self.col()
+        pad = v.settings().get("git_tab.pad", 0) or 0
+
+        max_no = max([h.old_start + len(h.lines) for f in files for h in f.hunks]
+                     + [h.new_start + len(h.lines) for f in files for h in f.hunks] + [99])
+        nw = len(str(max_no))
+        gutter_px = px((2 * (nw + 2) + 2) * em) + 6    # the cells, and room for the border
+        gutter_px += px(em)                               # the gap before the code
+        cols = max(20, int((W - gutter_px) / em) - 1)
+
+        # Line 0 is one blank: the toolbar's phantom before it, the first
+        # header's after it.  Two phantoms at one point do not keep their order.
+        lines: List[str] = [" "]
+        rows: List[Optional[Row]] = [None]
+        blocks: Dict[int, List[str]] = {}
+        hunk_rows: List[int] = []
+        added_lines: List[int] = []
+        deleted_lines: List[int] = []
+        pills: List[Tuple[int, str]] = []
+        for fi, f in enumerate(files):
+            blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
+            if not f.hunks:
+                blocks[len(lines) - 1].append(self._note("Binary file" if f.binary else "No changes in the text", W, col))
+            for hi, h in enumerate(f.hunks):
+                blocks.setdefault(len(lines) - 1, []).append(self._hunk_header(f, h, W, col))
+                hunk_rows.append(len(lines))
+                old, new = h.old_start, h.new_start
+                icons = self._hunk_icons(f, h)
+                for tag, text in h.lines:
+                    if tag == "\\":
+                        continue
+                    text = text.rstrip("\r").expandtabs(4)
+                    if tag != " ":
+                        room = cols
+                        if icons:
+                            chars = self._icons_chars(len(icons))
+                            room = max(len(text) + 1, cols - chars)
+                            pills.append((len(lines), self._icons_pill(icons, tag, cols - room, pad, col)))
+                            icons = []
+                        text = text + " " * max(0, room - len(text))
+                        (added_lines if tag == "+" else deleted_lines).append(len(lines))
+                    lines.append(text)
+                    rows.append(Row(tag, fi, hi, old if tag != "+" else 0, new if tag != "-" else 0))
+                    if tag != "+":
+                        old += 1
+                    if tag != "-":
+                        new += 1
+        if not files:
+            blocks.setdefault(0, []).append(self._note("Nothing {}.".format(
+                "staged" if self.staged else "changed"), W, col))
+        self.rows = rows
+        self.hunk_rows = hunk_rows
+
+        v.run_command("git_tab_changes_replace", {"text": "\n".join(lines)})
+        flags = sublime.DRAW_NO_OUTLINE
+        v.add_regions("git_tab_added", [v.full_line(v.text_point(r, 0)) for r in added_lines], "git.tab.added", "", flags)
+        v.add_regions("git_tab_deleted", [v.full_line(v.text_point(r, 0)) for r in deleted_lines], "git.tab.deleted", "",
+                      flags)
+
+        phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
+                                    self._navigate)]
+        for line, htmls in blocks.items():
+            # At the end of the line, apart from the numbers' phantom at its start.
+            phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
+                                            sublime.LAYOUT_BLOCK, self._navigate))
+        for line, html in pills:
+            phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body(html),
+                                            sublime.LAYOUT_INLINE, self._navigate))
+        added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
+        cell_w = (nw + 2) * em
+        for i, r in enumerate(rows):
+            if r is None:
+                continue
+            bg = added_bg if r.tag == "+" else deleted_bg if r.tag == "-" else ""
+            marker_color = col.muted
+            inner = (cell(cell_w, nb(str(r.old) if r.old else ""), "right")
+                     + cell(cell_w, nb(str(r.new) if r.new else ""), "right")
+                     + cell(2 * em, '<span style="color: {};">{}</span>'.format(marker_color, nb(r.tag)), "right"))
+            # A link, as the history's rows: the padding below the text then
+            # counts, so the tint is as tall as the line's.  Clicking opens
+            # the file at that line.
+            path = files[r.file].path if files else ""
+            html = ('<a href="{h}" title="Open {t}" style="display: block; text-decoration: none; width: {w}px;'
+                    ' color: {fg}; padding-bottom: {pb}px; border-right: 1px solid {line};{bg}">{inner}</a>').format(
+                h=self.href(lambda p=path, n=(r.new or r.old): actions.open_file(self.window, self.repo, p, n)),
+                t=escape(path), w=gutter_px - em, fg=col.muted, pb=pad, line=col.border,
+                bg=" background-color: {};".format(bg) if bg else "", inner=inner)
+            phantoms.append(sublime.Phantom(sublime.Region(v.text_point(i, 0)), self._body(html),
+                                            sublime.LAYOUT_INLINE, self._navigate))
+        self.phantoms.update(phantoms)
+
+    # Side by side: the text before on the left, in a view of its own shown
+    # next to this one (two selected tabs share the group), so both sides keep
+    # their syntax colors.  Blank lines on one side keep the rows level; the
+    # two scroll together.
+
+    def set_split(self, split: bool) -> None:
+        self.split = split
+        sublime.load_settings("Git.sublime-settings").set("changes_side_by_side", split)
+        sublime.save_settings("Git.sublime-settings")
+        if not split and self.left and self.left.is_valid():
+            left, self.left = self.left, None
+            left.close()
+        self.draw()
+        if split:
+            self._show_both()
+
+    def _show_both(self) -> None:
+        if self.left and self.left.is_valid() and self.view.is_valid():
+            self.window.select_sheets([self.left.sheet(), self.view.sheet()])
+            self.window.focus_view(self.view)
+
+    def _companion(self) -> sublime.View:
+        if self.left and self.left.is_valid():
+            return self.left
+        w = self.window
+        group, index = w.get_view_index(self.view)
+        w.focus_group(group)
+        v = w.new_file()
+        w.set_view_index(v, group, max(0, index))
+        s = v.settings()
+        for key in ("line_padding_top", "line_padding_bottom", "git_tab.pad", "color_scheme", "tab_size",
+                    "git_tab.repo"):
+            s.set(key, self.view.settings().get(key))
+        for key, value in {
+            "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False, "word_wrap": False,
+            "highlight_line": False, "scroll_past_end": False, "rulers": [], "draw_white_space": "none",
+            "spell_check": False, "mini_diff": False, "show_definitions": False, "auto_complete": False,
+            "repl": True, "git_tab.changes_left": True,
+        }.items():
+            s.set(key, value)
+        syntax = self.view.syntax()
+        if syntax:
+            v.assign_syntax(syntax)
+        v.set_scratch(True)
+        v.set_read_only(True)
+        v.set_name("Before")
+        self.left = v
+        lefts[v.id()] = self
+        self.left_phantoms = sublime.PhantomSet(v, "git_tab_changes_left")
+        return v
+
+    def _sync(self) -> None:
+        """Scroll the two sides together."""
+        if not (self.split and self.left and self.left.is_valid() and self.view.is_valid()):
+            self.syncing = False
+            return
+        a, b = self.view.viewport_position(), self.left.viewport_position()
+        if a[1] != self.last_y[0]:
+            self.left.set_viewport_position((b[0], a[1]), False)
+            self.last_y = (a[1], a[1])
+        elif b[1] != self.last_y[1]:
+            self.view.set_viewport_position((a[0], b[1]), False)
+            self.last_y = (b[1], b[1])
+        sublime.set_timeout(self._sync, 30)
+
+    def _draw_split(self) -> None:
+        right = self.view
+        left = self._companion()
+        files = self.files or []
+        em = right.em_width() or CHAR
+        self.width = int(right.viewport_extent()[0])
+        self.links = {}
+        col = self.col()
+        pad = right.settings().get("git_tab.pad", 0) or 0
+        widths = {"r": max(px(24 * em), self.width - 2), "l": max(px(24 * em), int(left.viewport_extent()[0]) - 2)}
+
+        max_no = max([h.old_start + len(h.lines) for f in files for h in f.hunks]
+                     + [h.new_start + len(h.lines) for f in files for h in f.hunks] + [99])
+        nw = len(str(max_no))
+        gutter_px = px((nw + 4) * em) + 6 + px(em)
+        cols = {side: max(10, int((widths[side] - gutter_px) / em) - 1) for side in widths}
+
+        text = {"l": [" "], "r": [" "]}
+        rows: Dict[str, List[Optional[Row]]] = {"l": [None], "r": [None]}
+        blocks: Dict[int, List[Callable[[int], str]]] = {}
+        tinted = {"l": [], "r": []}
+        pills: List[tuple] = []         # (right side line, icons, tag)
+        hunk_rows: List[int] = []
+        for fi, f in enumerate(files):
+            at = len(text["r"]) - 1
+            blocks.setdefault(at, []).append(lambda W, f=f: self._file_header(f, W, col))
+            if not f.hunks:
+                blocks[at].append(lambda W, f=f: self._note("Binary file" if f.binary else "No changes in the text", W, col))
+            for hi, h in enumerate(f.hunks):
+                blocks.setdefault(len(text["r"]) - 1, []).append(lambda W, f=f, h=h: self._hunk_header(f, h, W, col))
+                hunk_rows.append(len(text["r"]))
+                old, new = h.old_start, h.new_start
+                icons = self._hunk_icons(f, h)
+                for (lt, ltext), (rt, rtext) in pairs(h.lines):
+                    pill_here = bool(icons) and (lt not in (" ", None) or rt not in (" ", None))
+                    for side, tag, body in (("l", lt, ltext), ("r", rt, rtext)):
+                        if tag is None:
+                            if pill_here and side == "r":
+                                chars = self._icons_chars(len(icons))
+                                pills.append((len(text[side]), icons, None))
+                                text[side].append(" " * max(1, cols[side] - chars))
+                            else:
+                                text[side].append("")
+                            rows[side].append(Row("~", fi, hi, 0, 0))
+                            continue
+                        body = body.rstrip("\r").expandtabs(4)
+                        n = old if side == "l" else new
+                        room = cols[side]
+                        if pill_here and side == "r":
+                            chars = self._icons_chars(len(icons))
+                            room = max(len(body) + 1, cols[side] - chars)
+                            pills.append((len(text[side]), icons, rt))
+                        if tag != " ":
+                            body += " " * max(0, room - len(body))
+                            tinted[side].append(len(text[side]))
+                        elif pill_here and side == "r":
+                            body += " " * max(0, room - len(body))
+                        text[side].append(body)
+                        rows[side].append(Row(tag, fi, hi, n if side == "l" else 0, n if side == "r" else 0))
+                    if pill_here:
+                        icons = []
+                    if lt is not None:
+                        old += 1
+                    if rt is not None:
+                        new += 1
+        if not files:
+            blocks.setdefault(0, []).append(lambda W: self._note("Nothing {}.".format(
+                "staged" if self.staged else "changed"), W, col))
+        self.rows = rows["r"]
+        self.hunk_rows = hunk_rows
+
+        added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
+        for side, view in (("l", left), ("r", right)):
+            W = widths[side]
+            view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side])})
+            scope = "git.tab.deleted" if side == "l" else "git.tab.added"
+            view.add_regions("git_tab_added", [], "git.tab.added", "", sublime.DRAW_NO_OUTLINE)
+            view.add_regions("git_tab_deleted", [], "git.tab.deleted", "", sublime.DRAW_NO_OUTLINE)
+            view.add_regions("git_tab_" + ("deleted" if side == "l" else "added"),
+                             [view.full_line(view.text_point(r, 0)) for r in tinted[side]], scope, "",
+                             sublime.DRAW_NO_OUTLINE)
+            out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
+                                   sublime.LAYOUT_INLINE, self._navigate)]
+            for line, makers in blocks.items():
+                out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
+                                           self._body("".join(m(W) for m in makers)), sublime.LAYOUT_BLOCK,
+                                           self._navigate))
+            for i, r in enumerate(rows[side]):
+                if r is None:
+                    continue
+                bg = added_bg if r.tag == "+" else deleted_bg if r.tag == "-" else ""
+                number = r.old if side == "l" else r.new
+                inner = (cell((nw + 2) * em, nb(str(number) if number else ""), "right")
+                         + cell(2 * em, nb(r.tag if r.tag in "+-" else " "), "right"))
+                path = files[r.file].path if files else ""
+                html = ('<a href="{h}" style="display: block; text-decoration: none; width: {w}px; color: {fg};'
+                        ' padding-bottom: {pb}px; border-right: 1px solid {line};{bg}">{inner}</a>').format(
+                    h=self.href(lambda p=path, n=number, s=side: s == "r" and actions.open_file(
+                        self.window, self.repo, p, n)),
+                    w=gutter_px - em, fg=col.muted, pb=pad, line=col.border,
+                    bg=" background-color: {};".format(bg) if bg else "", inner=inner)
+                out.append(sublime.Phantom(sublime.Region(view.text_point(i, 0)), self._body(html),
+                                           sublime.LAYOUT_INLINE, self._navigate))
+            if side == "r":
+                for line, icons, tag in pills:
+                    chars = len(view.substr(view.line(view.text_point(line, 0))))
+                    out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
+                                               self._body(self._icons_pill(icons, tag, cols[side] - chars, pad, col)),
+                                               sublime.LAYOUT_INLINE, self._navigate))
+            (self.left_phantoms if side == "l" else self.phantoms).update(out)
+        if not self.syncing:
+            self.syncing = True
+            self.last_y = (-1.0, -1.0)
+            sublime.set_timeout(self._sync, 30)
+
+    def _body(self, inner: str) -> str:
+        from .history import font_css
+        return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.view)
+                + '">{}</body>').format(inner)
+
+    def _toolbar(self, W: int, col: Colors, files: List[FileDiff]) -> str:
+        """One line whatever the width: the summary goes first, then the buttons."""
+        k = self.k
+        em = self.view.em_width() or CHAR
+        I = self.icon
+        icons = [
+            I("unified", "Unified", lambda: self.set_split(False), active=not self.split),
+            I("split", "Side by side", lambda: self.set_split(True), active=self.split),
+            "&nbsp;",
+            I("list", "Every file", self.all_files, active=not self.one),
+            I("file", "One file", self.one_file, active=self.one),
+            "&nbsp;",
+            I("up", "Previous change", lambda: self.jump(-1)),
+            I("down", "Next change", lambda: self.jump(1)),
+            "&nbsp;",
+        ]
+        icons_px = 6 * (px(ICON * k) + 2 * px(5 * k)) + 3 * em
+        n = len(self.names)
+        added = sum(f.added for f in files)
+        deleted = sum(f.deleted for f in files)
+        where = "commit " + self.commit[:8] if self.commit else "staged" if self.staged else "not staged"
+        if self.one and self.path in self.names:
+            what = "{} of {} file{}, {}".format(self.names.index(self.path) + 1, n, "" if n == 1 else "s", where)
+        else:
+            what = "{} file{}, {}".format(len(files), "" if len(files) == 1 else "s", where)
+        stats = "+{} −{}".format(added, deleted)
+        summary = ('<span style="color: {};">{}</span>&nbsp;&nbsp;<span style="color: {};">+{}</span>'
+                   '&nbsp;<span style="color: {};">−{}</span>').format(col.muted, nb(what), self.green(), added,
+                                                                      self.red(), deleted)
+        summary_px = (len(what) + 2 + len(stats)) * em
+        labels = []
+        if not self.read_only and files:
+            labels.append(("Unstage All", lambda: actions.unstage_all(self.window, self.repo)) if self.staged
+                          else ("Stage All", lambda: actions.stage_all(self.window, self.repo)))
+        if not self.read_only:
+            labels.append(("Commit", lambda: actions.commit(self.window, self.repo)))
+        buttons_px = sum((len(l) + 1) * em + 2 * px(8 * k) + 2 for l, _ in labels)
+        room = W - px(24 * k)
+        show_summary = icons_px + summary_px + buttons_px <= room
+        show_buttons = icons_px + buttons_px <= room
+        kinds = {"Commit": "primary"}
+        right = "&nbsp;".join(self.button(l, fn, kinds.get(l, "soft")) for l, fn in labels) if show_buttons else ""
+        right_w = int(buttons_px) if show_buttons else 0
+        left = "".join(icons) + (summary if show_summary else "")
+        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};'
+                ' border-bottom: 1px solid {line};">{l}{r}</div>').format(
+            w=W - px(8 * k), p=px(6 * k), pl=px(8 * k), bg=col.button_bg, line=col.border,
+            l=cell(W - right_w - px(20 * k), left), r=cell(right_w, right, "right") if right_w else "")
+
+    def green(self) -> str:
+        return "#1a7f37" if not self._dark() else "#3fb950"
+
+    def red(self) -> str:
+        return "#cf222e" if not self._dark() else "#f85149"
+
+    def _dark(self) -> bool:
+        r, g, b = drawn.hex_rgb(self.view.style().get("background", "#ffffff")[:7])
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 110
+
+    def _file_header(self, f: FileDiff, W: int, col: Colors) -> str:
+        k = self.k
+        I = self.icon
+        em = self.view.em_width() or CHAR
+        icons = [I("file", "Open the file", lambda f=f: actions.open_file(self.window, self.repo, f.path))]
+        if not self.read_only:
+            if self.staged:
+                icons.append(I("minus", "Unstage the file", lambda f=f: actions.unstage(self.window, self.repo, [f.path])))
+            elif f.conflicted:
+                icons.append(I("plus", "Mark resolved (stage it)",
+                               lambda f=f: actions.stage(self.window, self.repo, [f.path])))
+            else:
+                icons.append(I("discard", "Restore the file", lambda f=f: self.restore_file(f)))
+                icons.append(I("plus", "Stage the file", lambda f=f: actions.stage(self.window, self.repo, [f.path])))
+        stats = '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
+            self.green(), f.added, self.red(), f.deleted)
+        name = f.path if not f.old_path else "{} → {}".format(f.old_path, f.path)
+        stats_w = px(12 * em)
+        room = int((W - stats_w - 130 * k) / em)
+        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};">{l}{r}</div>').format(
+            w=W - px(8 * k), p=px(5 * k), pl=px(8 * k), bg=self.tint(FILE_HEADER),
+            l=cell(W - stats_w - px(16 * k), '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(
+                col.fg, nb(fit(name, room)), "".join(icons))),
+            r=cell(stats_w, stats, "right"))
+
+    def _hunk_icons(self, f: FileDiff, h: Hunk) -> List[str]:
+        """Restore and stage (or unstage) for a block of changes."""
+        I = lambda *a, **kw: self.icon(*a, size=PILL_ICON, pad_v=0, **kw)
+        if self.read_only or f.conflicted:
+            return []
+        patch = f.head + h.patch()
+        if f.untracked:
+            if self.staged:
+                return []
+            return [I("discard", "Delete the new file", lambda f=f: self.restore_file(f)),
+                    I("plus", "Stage the file", lambda f=f: actions.stage(self.window, self.repo, [f.path]))]
+        if self.staged:
+            return [I("minus", "Unstage this block",
+                      lambda p=patch: actions.apply_patch(self.window, self.repo, p, "unstage"))]
+        return [I("discard", "Restore this block",
+                  lambda p=patch: actions.apply_patch(self.window, self.repo, p, "restore")),
+                I("plus", "Stage this block", lambda p=patch: actions.apply_patch(self.window, self.repo, p, "stage"))]
+
+    def _icons_chars(self, n: int) -> int:
+        """How many characters a pill of `n` icons takes at the end of a line."""
+        em = self.view.em_width() or CHAR
+        k = self.k
+        width = n * (px(PILL_ICON * k) + 2 * px(5 * k)) + 2 * px(3 * k) + 2
+        return int(width / em) + 3
+
+    def _icons_pill(self, icons: List[str], tag: str, chars: int, pad: int, col: Colors) -> str:
+        """The block's icons in a rounded box, on its first changed line; the
+        phantom carries the line's tint, its padding included."""
+        em = self.view.em_width() or CHAR
+        k = self.k
+        bg = self.tint(ADDED_LINE) if tag == "+" else self.tint(DELETED_LINE) if tag == "-" else "transparent"
+        pill = ('<span style="background-color: {}; border: 1px solid {}; border-radius: {}px; padding: 0 {}px;">{}</span>'
+                .format(col.button_bg, col.border, px(5 * k), px(3 * k), "".join(icons)))
+        return ('<a href="{h}" style="display: block; text-decoration: none; width: {w}px; text-align: right;'
+                ' padding-bottom: {pb}px; background-color: {bg};">{pill}&nbsp;</a>').format(
+            h=self.href(lambda: None), w=px((chars - 1) * em), pb=pad, bg=bg, pill=pill)
+
+    def _hunk_header(self, f: FileDiff, h: Hunk, W: int, col: Colors) -> str:
+        k = self.k
+        em = self.view.em_width() or CHAR
+        m = HUNK_RE.match(h.header)
+        ranges = h.header[:h.header.index("@@", 2) + 2] if "@@" in h.header[2:] else h.header
+        context = m.group(5).strip() if m else ""
+        room = int((W - 30 * k) / em) - len(ranges) - 2
+        text = '<span style="color: {};">{}</span>&nbsp;&nbsp;<span style="color: {};">{}</span>'.format(
+            col.muted, nb(ranges), col.fg, nb(fit(context, max(0, room))) if room > 3 else "")
+        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};">{t}</div>').format(
+            w=W - px(8 * k), p=px(4 * k), pl=px(8 * k), bg=col.button_bg, t=text)
+
+    def _note(self, text: str, W: int, col: Colors) -> str:
+        return '<div style="padding: {}px {}px; color: {};">{}</div>'.format(px(10 * self.k), px(12 * self.k), col.muted,
+                                                                            nb(text))
+
+    # What the toolbar and the keys do
+
+    def all_files(self) -> None:
+        self.one = False
+        self.load(top=True)
+
+    def one_file(self) -> None:
+        if not self.path and self.names:
+            self.path = self.names[0]
+        self.one = True
+        self.load(top=True)
+
+    def jump(self, step: int) -> None:
+        v = self.view
+        if not self.hunk_rows:
+            return
+        top = v.viewport_position()[1]
+        ys = [v.text_to_layout(v.text_point(r, 0))[1] for r in self.hunk_rows]
+        margin = (v.line_height() or 20) * 2.5
+        if step > 0:
+            target = next((y for y in ys if y - margin > top + 2), None)
+        else:
+            target = next((y for y in reversed(ys) if y - margin < top - 2), None)
+        if target is None and self.one and self.names and self.path in self.names:
+            # Past the last block of the file: the next file (or before the first: the previous one).
+            i = self.names.index(self.path) + step
+            if 0 <= i < len(self.names):
+                self.path = self.names[i]
+                self.load(top=True)
+            return
+        if target is not None:
+            v.set_viewport_position((0, max(0, target - margin)), True)
+
+    def restore_file(self, f: FileDiff) -> None:
+        if f.untracked:
+            actions.discard(self.window, self.repo, [], [f.path])
+        else:
+            actions.discard(self.window, self.repo, [f.path], [])
+
+    def key(self, action: str) -> None:
+        if action == "next":
+            self.jump(1)
+        elif action == "prev":
+            self.jump(-1)
+        elif action == "refresh":
+            self.load()
+        elif action == "open":
+            v = self.view
+            r = v.rowcol(v.sel()[0].b)[0] if v.sel() else 0
+            row = self.rows[r] if r < len(self.rows) else None
+            if row and self.files:
+                actions.open_file(self.window, self.repo, self.files[row.file].path, row.new or row.old)

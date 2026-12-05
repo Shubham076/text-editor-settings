@@ -1,0 +1,5 @@
+[
+    { "caption": "Git: Open History", "command": "git_tab_open_history" },
+    { "caption": "Git: Changes", "command": "git_tab_changes" },
+    { "caption": "Git: Staged Changes", "command": "git_tab_changes", "args": { "staged": true } },
+]

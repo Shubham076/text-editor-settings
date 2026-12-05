@@ -21,6 +21,7 @@ editing the installed package:
 | [LSP](LSP) | `sublimelsp/LSP` with an API for other packages to contribute hover popup content. | Any language with a server configured |
 | [LSP-tsgo](LSP-tsgo) | `sublimelsp/LSP-tsgo` with a Goto Source Definition command (the `.js` behind a `.d.ts`). | `.js`, `.jsx`, `.ts`, `.tsx` |
 | [GitSavvy](GitSavvy) | `timbrel/GitSavvy` with a side by side view of the diff: `v`, or the Unified / Split buttons on the first line of the diff view. | Git repositories — opened by command |
+| [Git](Git/README.md) | rhun's Git tab: the history with its lane graph, a panel with the changes, and a Changes tab (unified or side by side) to stage, unstage and restore files and blocks. | Git repositories — opened by command (`Git: Open History`, `Git: Changes`) |
 | [Debugger](Debugger/README.md) | `daveleroy/SublimeDebugger` carried on here with a new live UI: per-configuration consoles, inline values, run icons in the project file and test files, tasks that say when they are ready, log files. | Any adapter, currently exercised with Go, Python and Node |
 
 Both overlay packages work the same way: fold the buffer, draw a `minihtml` phantom over

@@ -353,21 +353,22 @@
     { "keys": ["alt+s"], "command": "reveal_in_side_bar" },
 
     // Git integration
-    {
-        "keys": ["ctrl+d"],
-        "command": "gs_diff",
-        // "args": { "in_cached_mode": true },
-        "context": [
-            {"key": "setting.command_mode", "operator": "equal", "operand": false}
-        ]
-    },
-    {
-        "keys": ["alt+i"],
-        "command": "gs_inline_diff",
-        "context": [
-            {"key": "setting.command_mode", "operator": "equal", "operand": false}
-        ]
-    },
+    // GitSavvy is off for now (unlinked and in ignored_packages); its bindings wait here.
+    // {
+    //     "keys": ["ctrl+d"],
+    //     "command": "gs_diff",
+    //     // "args": { "in_cached_mode": true },
+    //     "context": [
+    //         {"key": "setting.command_mode", "operator": "equal", "operand": false}
+    //     ]
+    // },
+    // {
+    //     "keys": ["alt+i"],
+    //     "command": "gs_inline_diff",
+    //     "context": [
+    //         {"key": "setting.command_mode", "operator": "equal", "operand": false}
+    //     ]
+    // },
     // {
     //     "keys": ["ctrl+shift+d"],
     //     "command": "gs_inline_diff",
@@ -376,7 +377,8 @@
     //         { "key": "setting.command_mode", "operator": "equal", "operand": false },
     //     ]
     // },
-    { "keys": ["alt+g"], "command": "toggle_status_view" },
+    // alt+g opens the Git tab (packages/Git binds it); toggle_status_view is no command.
+    // { "keys": ["alt+g"], "command": "toggle_status_view" },
 
     // Color scheme selector
     {
