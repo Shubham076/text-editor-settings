@@ -74,6 +74,7 @@ class Commit(NamedTuple):
 UNCOMMITTED = "uncommitted"
 NO_STASHES = "no-stashes"
 TOP = 1                 # the History / Stashes switch: the history's first line
+PHANTOM_KEY = "git_tab_graph"
 
 
 class Data(NamedTuple):
@@ -452,7 +453,7 @@ class Controller:
         self.selected = 0
         self.hovered = -1
         self.widths = (0, 0)
-        self.history_phantoms = sublime.PhantomSet(history, "git_tab_graph")
+        self.row_ids: Dict[int, Tuple[int, int]] = {}
         self.panel_phantoms = sublime.PhantomSet(panel, "git_tab_panel")
         self.links: Dict[str, callable] = {}
         self.drawing = False
@@ -696,20 +697,39 @@ class Controller:
                  bg=" background-color: {};".format(bg) if bg else "", inner=inner)
 
 
+    # Each row's two phantoms are kept by id, so selecting or hovering a row
+    # redraws that row alone: redrawing every row (a PhantomSet update)
+    # takes 30 to 100 ms on a long history, and the pointer waits for it.
+
     def _phantoms(self) -> None:
         v = self.history
-        out = [sublime.Phantom(sublime.Region(0), self._switch_html(), sublime.LAYOUT_INLINE, self.set_mode)]
-        w, h = self.graph_px, int(round(v.line_height()))
-        blank = drawn.graph_row(w * 2, h * 2, 1, 1, 1, 1, (), None)
+        v.erase_phantoms(PHANTOM_KEY)
+        v.add_phantom(PHANTOM_KEY, sublime.Region(0), self._switch_html(), sublime.LAYOUT_INLINE, self.set_mode)
+        self.row_ids: Dict[int, Tuple[int, int]] = {}
         for i in range(len(self.commits)):
-            graph_html = ('<body style="margin: 0; padding: 0; background-color: transparent;"><a href="{}" style="text-decoration: none;">'
-                          '<img src="{}" width="{}" height="{}"></a></body>').format(i, self.images.get(i, blank), w, h)
-            out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 0)), graph_html, sublime.LAYOUT_INLINE,
-                                       lambda href: self.select(int(href))))
-            out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 1)), self._row_html(i), sublime.LAYOUT_INLINE,
-                                       lambda href: self.select(int(href))))
-        self.history_phantoms.update(out)
+            self._add_row(i)
         sublime.set_timeout(self._left_edge, 0)
+
+    def _add_row(self, i: int) -> None:
+        v = self.history
+        w, h = self.graph_px, int(round(v.line_height()))
+        uri = self.images.get(i) or drawn.graph_row(w * 2, h * 2, 1, 1, 1, 1, (), None)
+        graph_html = ('<body style="margin: 0; padding: 0; background-color: transparent;"><a href="{}" style="text-decoration: none;">'
+                      '<img src="{}" width="{}" height="{}"></a></body>').format(i, uri, w, h)
+        pick = lambda href: self.select(int(href))
+        self.row_ids[i] = (
+            v.add_phantom(PHANTOM_KEY, sublime.Region(v.text_point(i + TOP, 0)), graph_html, sublime.LAYOUT_INLINE, pick),
+            v.add_phantom(PHANTOM_KEY, sublime.Region(v.text_point(i + TOP, 1)), self._row_html(i), sublime.LAYOUT_INLINE, pick))
+
+    def _redraw_rows(self, rows) -> None:
+        """Only `rows`, each with its graph picture made again."""
+        for i in sorted(set(rows)):
+            if not 0 <= i < len(self.commits):
+                continue
+            self.images[i] = self._image(i)
+            for pid in self.row_ids.pop(i, ()):
+                self.history.erase_phantom_by_id(pid)
+            self._add_row(i)
 
     def tabs(self, view: sublime.View, items: List[Tuple[str, str]], active: str, link) -> str:
         """Underlined tabs: the active one's label and its thick underline in
@@ -761,15 +781,31 @@ class Controller:
         row = max(0, min(row, len(self.commits) - 1))
         if row == self.selected:
             return
-        old = self.selected
+        old, hovered = self.selected, self.hovered
         self.selected = row
         self.hovered = -1
         self.panel_mode = "changes"
-        for i in (old, row):
-            self.images[i] = self._image(i)
-        self._phantoms()
+        self._redraw_rows((old, row, hovered))
         self.history.show(self.history.text_point(row + TOP, 0), False)
-        self.draw_panel()
+        self._panel_for(self.commits[row])
+
+    def _panel_for(self, c: Commit) -> None:
+        """The panel for `c`; a commit's files read in the background first
+        (a git run), so the keys and the pointer never wait on it."""
+        if c.hash in (UNCOMMITTED, NO_STASHES) or c.files or not self.data.load_files or c.hash in self.files:
+            self.draw_panel()
+            return
+        load = self.data.load_files
+
+        def work() -> None:
+            files = tuple(load(c.hash))  # type: ignore[operator]
+
+            def done() -> None:
+                self.files[c.hash] = files
+                if self.panel.is_valid() and self.commits[self.selected].hash == c.hash:
+                    self.draw_panel()
+            sublime.set_timeout(done)
+        sublime.set_timeout_async(work)
 
     def move(self, delta: int) -> None:
         self.select(self.selected + delta)
@@ -779,10 +815,7 @@ class Controller:
         if row != self.hovered:
             old = self.hovered
             self.hovered = row
-            for i in (old, row):
-                if 0 <= i < len(self.commits):
-                    self.images[i] = self._image(i)
-            self._phantoms()
+            self._redraw_rows((old, row))
 
     # The panel
 
