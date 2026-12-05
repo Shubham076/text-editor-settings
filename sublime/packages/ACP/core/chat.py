@@ -776,7 +776,10 @@ def watch_theme() -> None:
     prefs = sublime.load_settings("Preferences.sublime-settings")
     prefs.clear_on_change(WATCH_KEY)
     prefs.add_on_change(WATCH_KEY, lambda: sublime.set_timeout(redraw_all, 200))
-    sublime.set_timeout(close_leftovers, 300)
+    # At once, not after a delay: Sublime has already drawn the windows of
+    # its saved session (and their ACP tabs) by the time this runs, and every
+    # moment the tab stays up is a flash on startup.
+    close_leftovers()
 
 
 def unwatch_theme() -> None:
