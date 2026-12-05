@@ -543,7 +543,7 @@ class Changes:
         hunk_rows: List[int] = []
         added_lines: List[int] = []
         deleted_lines: List[int] = []
-        pills: List[Tuple[int, str]] = []
+        pills: List[tuple] = []         # (line, icons, tag): annotations at the line's right edge
         for fi, f in enumerate(files):
             blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
             if not f.hunks:
@@ -553,32 +553,35 @@ class Changes:
                 hunk_rows.append(len(lines))
                 old, new = h.old_start, h.new_start
                 icons = self._hunk_icons(f, h)
+                changed: List[tuple] = []       # (line, length, tag): where the icons may go
+                context: List[tuple] = []       # ...and failing those
                 for tag, text in h.lines:
                     if tag == "\\":
                         continue
                     text = tag + text.rstrip("\r").expandtabs(4)
                     if tag != " ":
-                        room = cols
-                        if icons:
-                            chars = self._icons_chars(len(icons))
-                            room = max(len(text) + 1, cols - chars)
-                            pills.append((len(lines), self._icons_pill(icons, tag, cols - room, pad, col)))
-                            icons = []
-                        text = text + " " * max(0, room - len(text))
+                        # The tint (the syntax's, through the newline) runs to the right edge by itself.
+                        changed.append((len(lines), len(text), tag))
                         (added_lines if tag == "+" else deleted_lines).append(len(lines))
+                    else:
+                        context.append((len(lines), len(text), tag))
                     lines.append(text)
                     rows.append(Row(tag, fi, hi, old if tag != "+" else 0, new if tag != "-" else 0))
                     if tag != "+":
                         old += 1
                     if tag != "-":
                         new += 1
+                if icons and changed:
+                    line, _, tag = self._pill_line(changed + context, cols, len(icons))
+                    pills.append((line, icons, tag))
         if not files:
             blocks.setdefault(0, []).append(self._note("Nothing {}.".format(
                 "staged" if self.staged else "changed"), W, col))
         self.rows = rows
         self.hunk_rows = hunk_rows
 
-        v.run_command("git_tab_changes_replace", {"text": "\n".join(lines)})
+        # Ending in a newline: the last line's tint runs through it to the edge too.
+        v.run_command("git_tab_changes_replace", {"text": "\n".join(lines) + "\n"})
         # The tints are the syntax's (scheme.py): a region's fill would paint
         # over the syntax colors.
         v.erase_regions("git_tab_added")
@@ -590,12 +593,7 @@ class Changes:
             # At the end of the line, apart from the numbers' phantom at its start.
             phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
                                             sublime.LAYOUT_BLOCK, self._navigate))
-        for line, html in pills:
-            # One blank before the end: the end may also hold the next
-            # header's block, and two phantoms at one point swap.
-            end = v.line(v.text_point(line, 0)).end()
-            phantoms.append(sublime.Phantom(sublime.Region(max(v.text_point(line, 0), end - 1)), self._body(html),
-                                            sublime.LAYOUT_INLINE, self._navigate))
+        self._pills(v, pills, col)
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         cell_w = (nw + 2) * em
         for i, r in enumerate(rows):
@@ -716,38 +714,32 @@ class Changes:
                 hunk_rows.append(len(text["r"]))
                 old, new = h.old_start, h.new_start
                 icons = self._hunk_icons(f, h)
+                changed: List[tuple] = []       # right side (line, length, tag): where the icons may go
+                context: List[tuple] = []       # ...and failing those
                 for (lt, ltext), (rt, rtext) in pairs(h.lines):
-                    pill_here = bool(icons) and (lt not in (" ", None) or rt not in (" ", None))
+                    pill_here = lt not in (" ", None) or rt not in (" ", None)
                     for side, tag, body in (("l", lt, ltext), ("r", rt, rtext)):
                         if tag is None:
                             if pill_here and side == "r":
-                                chars = self._icons_chars(len(icons))
-                                pills.append((len(text[side]), icons, None))
-                                text[side].append(" " * max(1, cols[side] - chars))
-                            else:
-                                text[side].append("")
+                                changed.append((len(text[side]), 0, None))
+                            text[side].append("")
                             rows[side].append(Row("~", fi, hi, 0, 0))
                             continue
                         body = tag + body.rstrip("\r").expandtabs(4)
                         n = old if side == "l" else new
-                        room = cols[side]
-                        if pill_here and side == "r":
-                            chars = self._icons_chars(len(icons))
-                            room = max(len(body) + 1, cols[side] - chars)
-                            pills.append((len(text[side]), icons, rt))
+                        if side == "r":
+                            (changed if pill_here else context).append((len(text[side]), len(body), rt))
                         if tag != " ":
-                            body += " " * max(0, room - len(body))
                             tinted[side].append(len(text[side]))
-                        elif pill_here and side == "r":
-                            body += " " * max(0, room - len(body))
                         text[side].append(body)
                         rows[side].append(Row(tag, fi, hi, n if side == "l" else 0, n if side == "r" else 0))
-                    if pill_here:
-                        icons = []
                     if lt is not None:
                         old += 1
                     if rt is not None:
                         new += 1
+                if icons and changed:
+                    line, _, tag = self._pill_line(changed + context, cols["r"], len(icons))
+                    pills.append((line, icons, tag))
         if not files:
             blocks.setdefault(0, []).append(lambda W: self._note("Nothing {}.".format(
                 "staged" if self.staged else "changed"), W, col))
@@ -757,7 +749,7 @@ class Changes:
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         for side, view in (("l", left), ("r", right)):
             W = widths[side]
-            view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side])})
+            view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side]) + "\n"})
             self._assign_syntax(view)
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
@@ -782,13 +774,7 @@ class Changes:
                     bg=" background-color: {};".format(bg) if bg else "", inner=inner)
                 out.append(sublime.Phantom(sublime.Region(view.text_point(i, 0)), self._body(html),
                                            sublime.LAYOUT_INLINE, self._navigate))
-            if side == "r":
-                for line, icons, tag in pills:
-                    chars = len(view.substr(view.line(view.text_point(line, 0))))
-                    end = view.line(view.text_point(line, 0)).end()
-                    out.append(sublime.Phantom(sublime.Region(max(view.text_point(line, 0), end - 1)),
-                                               self._body(self._icons_pill(icons, tag, cols[side] - chars, pad, col)),
-                                               sublime.LAYOUT_INLINE, self._navigate))
+            self._pills(view, pills if side == "r" else [], col)
             (self.left_phantoms if side == "l" else self.phantoms).update(out)
         if not self.syncing:
             self.syncing = True
@@ -886,7 +872,7 @@ class Changes:
 
     def _hunk_icons(self, f: FileDiff, h: Hunk) -> List[str]:
         """Restore and stage (or unstage) for a block of changes."""
-        I = lambda *a, **kw: self.icon(*a, size=PILL_ICON, pad_v=0, **kw)
+        I = lambda name, title, fn: (name, title, fn)     # drawn by _pills
         if self.read_only or f.conflicted:
             return []
         patch = f.head + h.patch()
@@ -902,24 +888,51 @@ class Changes:
                   lambda p=patch: actions.apply_patch(self.window, self.repo, p, "restore")),
                 I("plus", "Stage this block", lambda p=patch: actions.apply_patch(self.window, self.repo, p, "stage"))]
 
-    def _icons_chars(self, n: int) -> int:
-        """How many characters a pill of `n` icons takes at the end of a line."""
+    def _pill_line(self, changed: List[tuple], cols: int, n: int) -> tuple:
+        """Of a block's lines (line, length, tag), changed ones first, the
+        first with room for its icons at the right edge: Sublime folds an
+        annotation the text runs into (a fade and a return mark).  The first
+        line if none has room."""
         em = self.view.em_width() or CHAR
-        k = self.k
-        width = n * (px(PILL_ICON * k) + 2 * px(5 * k)) + 2 * px(3 * k) + 2
-        return int(width / em) + 3
+        # The pill, the room Sublime keeps before an annotation and its bar.
+        need = int((n * 30 + 6 + 34) * self.k / em) + 2
+        return next((c for c in changed if c[1] <= cols - need), changed[0])
 
-    def _icons_pill(self, icons: List[str], tag: str, chars: int, pad: int, col: Colors) -> str:
-        """The block's icons in a rounded box, on its first changed line; the
-        phantom carries the line's tint, its padding included."""
-        em = self.view.em_width() or CHAR
+    def _pills(self, view: sublime.View, pills: List[tuple], col: Colors) -> None:
+        """Each block's icons in a rounded box at the right edge of its first
+        changed line, as an annotation (a phantom there leaves margins of the
+        page's color in the line's tint).  The box is drawn as pictures, one
+        per icon (drawn.pill_part): markup in an annotation is laid out with
+        room to spare before it, so a box drawn in CSS never sits centred.
+        The annotation's bar and its own room are in the line's tint."""
         k = self.k
-        bg = self.tint(ADDED_LINE) if tag == "+" else self.tint(DELETED_LINE) if tag == "-" else "transparent"
-        pill = ('<span style="background-color: {}; border: 1px solid {}; border-radius: {}px; padding: 0 {}px;">{}</span>'
-                .format(col.button_bg, col.border, px(5 * k), px(3 * k), "".join(icons)))
-        return ('<a href="{h}" style="display: block; text-decoration: none; width: {w}px; text-align: right;'
-                ' padding-bottom: {pb}px; background-color: {bg};">{pill}&nbsp;</a>').format(
-            h=self.href(lambda: None), w=px((chars - 1) * em), pb=pad, bg=bg, pill=pill)
+        line_h = int(round(view.line_height())) or 20
+        box_h = min(px(22 * k), line_h - 2)
+        part_w, icon, margin = px(30 * k), px(PILL_ICON * k), px(6 * k)
+        groups: Dict[Optional[str], tuple] = {}
+        for line, icons, tag in pills:
+            regions, htmls = groups.setdefault(tag, ([], []))
+            end = view.line(view.text_point(line, 0)).end()
+            regions.append(sublime.Region(end, end))
+            page = self.tint(ADDED_LINE) if tag == "+" else self.tint(DELETED_LINE) if tag == "-" else col.bg
+            parts = []
+            for n, (name, title, fn) in enumerate(icons):
+                last = n == len(icons) - 1
+                w = part_w + (margin if last else 0)
+                uri = drawn.pill_part(name, col.strong, col.button_bg, col.border, page, w * 2, line_h * 2, box_h * 2,
+                                      px(6 * k) * 2.0, n == 0, last, icon * 2, (margin if last else 0) * 2)
+                parts.append('<a href="{}" title="{}" style="text-decoration: none;"><img src="{}" width="{}" height="{}"></a>'
+                             .format(self.href(fn), escape(title, quote=True), uri, w, line_h))
+            htmls.append('<body style="margin: 0; padding: 0; background-color: {};">{}</body>'.format(page, "".join(parts)))
+        for tag in ("+", "-", " ", None):
+            key = "git_tab_pill_" + {"+": "added", "-": "deleted", " ": "context", None: "none"}[tag]
+            if tag not in groups:
+                view.erase_regions(key)
+                continue
+            regions, htmls = groups[tag]
+            bar = self.tint(ADDED_LINE) if tag == "+" else self.tint(DELETED_LINE) if tag == "-" else col.bg
+            view.add_regions(key, regions, "", "", sublime.DRAW_NO_FILL | sublime.DRAW_NO_OUTLINE | sublime.HIDE_ON_MINIMAP,
+                             annotations=htmls, annotation_color=bar, on_navigate=self._navigate)
 
     def _hunk_header(self, f: FileDiff, h: Hunk, W: int, col: Colors) -> str:
         k = self.k

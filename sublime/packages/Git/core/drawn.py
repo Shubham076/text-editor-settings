@@ -243,6 +243,52 @@ def icon(name: str, color: str, size: int, drop: float = 0.0, scale: float = ICO
     return _uri(_png(size, size, bytes(rows)))
 
 
+@lru_cache(maxsize=256)
+def pill_part(name: str, color: str, fill: str, edge: str, page: str, w: int, h: int, box_h: int,
+              radius: float, left: bool, right: bool, icon_px: int, margin: int = 0) -> str:
+    """One icon's share of a rounded box, as a data uri `w` x `h` device
+    pixels: the page color around a box `box_h` tall in the middle, filled
+    `fill` with a one pixel `edge`, rounded on the `left` and/or `right` end
+    (open on the other, where the next part goes on), the icon `icon_px`
+    square in its middle; `margin` pixels of page after a right end.  Drawn whole, so it lines up to the pixel where
+    markup would not (an annotation leaves room before a box drawn in CSS)."""
+    ic, fc, ec, pc = hex_rgb(color), hex_rgb(fill), hex_rgb(edge), hex_rgb(page)
+    shapes = ICONS[name]
+    top = (h - box_h) / 2
+    x0, x1 = (0.5 if left else -radius - 2), (w - margin - 0.5 if right else w + radius + 2)
+    y0, y1 = top + 0.5, top + box_h - 0.5
+    ix, iy = (w - margin - icon_px) / 2, (h - icon_px) / 2
+    unit = 24 / icon_px
+    pixel = unit / ICON_SCALE
+    half = STROKE / 2
+    rows = bytearray()
+    for row in range(h):
+        rows.append(0)
+        py = row + 0.5
+        for col in range(w):
+            px_ = col + 0.5
+            # Signed distance to the rounded box (negative inside).
+            qx = max(x0 + radius - px_, px_ - (x1 - radius), 0.0)
+            qy = max(y0 + radius - py, py - (y1 - radius), 0.0)
+            d = (qx * qx + qy * qy) ** 0.5 - radius
+            inside = max(0.0, min(1.0, 0.5 - d))
+            ring = max(0.0, min(1.0, 0.5 - abs(d + 0.5)))
+            c = [p * (1 - inside) + f * inside for p, f in zip(pc, fc)]
+            c = [a * (1 - ring) + e * ring for a, e in zip(c, ec)]
+            # The icon over it.
+            a = 0.0
+            if ix <= col < ix + icon_px and iy <= row < iy + icon_px:
+                x = ((col - ix + 0.5) * unit - 12) / ICON_SCALE + 12
+                y = ((row - iy + 0.5) * unit - 12) / ICON_SCALE + 12
+                for sh in shapes:
+                    a = max(a, max(0.0, min(1.0, 0.5 - _distance(sh, x, y, half) / pixel)))
+                    if a >= 1:
+                        break
+            c = [b * (1 - a) + i * a for b, i in zip(c, ic)]
+            rows.extend((int(round(c[0])), int(round(c[1])), int(round(c[2])), 255))
+    return _uri(_png(w, h, bytes(rows)))
+
+
 # The commit graph, one row at a time.  Coordinates are device pixels.
 
 @lru_cache(maxsize=4096)
