@@ -358,6 +358,24 @@ def close_git_views(window: sublime.Window) -> None:
             v.close()
 
 
+def close_leftovers() -> None:
+    """Git views a session brought back (Sublime saves its windows on quit,
+    and no event comes before it does): close them, as a project switch
+    does, with the layouts they changed put back.  Run as the package loads,
+    so after a restart (or a reload, which leaves them dead) none are left."""
+    for window in sublime.windows():
+        merge_layout = window.settings().get("git_tab.merge_layout")
+        if merge_layout:
+            window.settings().erase("git_tab.merge_layout")
+            window.set_layout(merge_layout)
+        if any(is_git_view(v) for v in window.views()):
+            close_git_views(window)
+        elif window.settings().get(LAYOUT_KEY):
+            saved = window.settings().get(LAYOUT_KEY)
+            window.settings().erase(LAYOUT_KEY)
+            restore_layout(window, saved)
+
+
 class GitTabListener(EventListener):
     def on_pre_close_project(self, window: sublime.Window) -> None:
         # Quick Switch Project in the same window: the Git tab belongs to the

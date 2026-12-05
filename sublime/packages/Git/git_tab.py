@@ -11,6 +11,8 @@ merge.py (the Merge tab), drawn.py (icons and the graph), runner.py (running git
 """
 import sys
 
+import sublime
+
 # Sublime reloads this file when it is saved, not the modules under core/:
 # drop them so the imports below read them again.
 for _name in [m for m in sys.modules if m.startswith(__package__ + ".core")]:
@@ -22,8 +24,10 @@ from .core.merge import *  # noqa: F401, F403, E402
 
 
 def plugin_loaded() -> None:
-    from .core import scheme
+    from .core import scheme, history
     scheme.watch()
+    # Git tabs a restored session brought back, with nothing behind them.
+    sublime.set_timeout(history.close_leftovers, 300)
 
 
 def plugin_unloaded() -> None:
