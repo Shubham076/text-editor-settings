@@ -33,6 +33,7 @@ def rules(view: sublime.View) -> list:
     from .history import Colors
     col = Colors(view)
     out.append({"name": "Git tab marker", "scope": "git.tab.marker", "foreground": col.muted})
+
     # A Merge line's marker in its own line's tint (a transparent color
     # still shows): as the scheme mixes the tint over the page.
     bg = [int(col.bg[i:i + 2], 16) for i in (1, 3, 5)]
@@ -149,6 +150,14 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
         return None
     data["rules"] = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")] + rules(view)
     name = os.path.basename(res)
+    if view.settings().get("git_tab.history"):
+        # The history: its selected row is the caret's line, highlighted
+        # across the whole width in the row tint (phantoms leave gaps that
+        # nothing else fills); the caret itself unseen.
+        from .history import Colors
+        col = Colors(view)
+        data["globals"] = dict(data.get("globals") or {}, line_highlight=col.selected, caret="#00000000")
+        name = "History-" + name
     folder = os.path.join(sublime.packages_path(), "User", "Git", FOLDER)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)

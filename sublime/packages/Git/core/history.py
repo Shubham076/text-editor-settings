@@ -264,6 +264,13 @@ def open_tab(window: sublime.Window, data: Data) -> None:
 
     panel = make(window.num_groups() - 1, PANEL_SETTING, "Git panel")
     history = make(left, HISTORY_SETTING, "Git")
+    # A scheme copy of its own (scheme.scheme_with_rules): the selected row is
+    # the caret's line, highlighted in the row tint, the caret unseen.
+    from .scheme import scheme_with_rules
+    path = scheme_with_rules(history)
+    if path:
+        history.settings().set("color_scheme", path)
+    history.settings().set("highlight_line", True)
     c = Controller(window, history, panel, data)
     controllers[window.id()] = c
     c.draw()
@@ -531,6 +538,12 @@ class Controller:
         """The theme or the color scheme changed (scheme.refresh_theme): the
         phantoms carry the colors they were drawn with, so draw again, once
         Sublime has applied the new scheme to the views."""
+        from .scheme import apply_scheme, base_for
+        if self.history.settings().get("git_tab.base_scheme") not in (None, base_for(self.window)):
+            # Its scheme copy is of the scheme it had: a new copy, then draw.
+            apply_scheme(self.history, lambda: self.history.is_valid() and self.draw())
+            return
+
         def check() -> None:
             if self.history.is_valid() and Colors(self.history).bg != self.drawn_bg:
                 self.draw()
@@ -726,8 +739,19 @@ class Controller:
         self.row_ids: Dict[int, Tuple[int, int]] = {}
         for i in range(len(self.commits)):
             self._add_row(i)
+        self._caret()
         sublime.set_timeout(self._left_edge, 0)
 
+    def _caret(self) -> None:
+        """The caret on the selected row: the scheme copy highlights its line
+        across the whole width, the blank between graph and text included."""
+        v = self.history
+        self.drawing = True
+        try:
+            v.sel().clear()
+            v.sel().add(sublime.Region(v.text_point(self.selected + TOP, 0)))
+        finally:
+            self.drawing = False
     def _add_row(self, i: int) -> None:
         v = self.history
         w, h = self.graph_px, int(round(v.line_height()))
@@ -748,6 +772,7 @@ class Controller:
             for pid in self.row_ids.pop(i, ()):
                 self.history.erase_phantom_by_id(pid)
             self._add_row(i)
+        self._caret()
 
     def tabs(self, view: sublime.View, items: List[Tuple[str, str]], active: str, link) -> str:
         """Underlined tabs: the active one's label and its thick underline in
@@ -798,6 +823,7 @@ class Controller:
     def select(self, row: int) -> None:
         row = max(0, min(row, len(self.commits) - 1))
         if row == self.selected:
+            self._caret()
             return
         old, hovered = self.selected, self.hovered
         self.selected = row
@@ -1106,8 +1132,8 @@ class Controller:
         if c.refs:
             out.append(self.gap_px(8 * k))
             out.append("<div>{}</div>".format("&nbsp;".join(
-                '<span style="background-color: {}; color: #3a3a3a; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
-                    self.col.chip, px(3 * k), px(4 * k), escape(r)) for r in c.refs)))
+                '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
+                    self.col.chip, self.col.fg, px(3 * k), px(4 * k), escape(r)) for r in c.refs)))
         if c.body:
             out.append(self.gap_px(14 * k))
             out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
