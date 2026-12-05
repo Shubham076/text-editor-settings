@@ -383,8 +383,16 @@ class Panel:
         self.query = ""
         cur = self.state["current"]
         self.sel = next((n for n, r in enumerate(self.rows()) if r["index"] == cur), 0)
-        self.set_composer("")
-        self.draw(scroll=True)
+        self.clear_box()
+        self.draw()
+
+    def clear_box(self) -> None:
+        """The lists (threads, MCP servers) have no input box: the buffer is
+        one empty line, so nothing is filled grey, and no cursor (nothing to
+        type).  show_chat puts the box back."""
+        self.view.run_command("acp_replace", {"text": "\n"})
+        self.view.sel().clear()
+        self.view.set_viewport_position((0, 0), False)
 
     def show_chat(self, index: Optional[int] = None) -> None:
         if index is not None:
@@ -466,8 +474,8 @@ class Panel:
         self.view.settings().set("acp.threads", True)   # the list keys
         self.query = ""
         self.sel = 0
-        self.set_composer("")
-        self.draw(scroll=True)
+        self.clear_box()
+        self.draw()
 
     def mcp_toggle(self, name: str) -> None:
         """A server's switch: the built-in one ("") is the sublime_tools
@@ -1155,7 +1163,7 @@ class AcpListener(sublime_plugin.EventListener):
                 p.add_context([{"label": os.path.basename(word), "path": word}])
 
     def on_text_command(self, view, name, args):
-        if not is_chat(view):
+        if not is_chat(view) or view.settings().get("acp.threads"):
             return None
         back = name == "left_delete" or (name == "delete_word" and not (args or {}).get("forward", True))
         fwd = name == "right_delete" or (name == "delete_word" and (args or {}).get("forward", True))
@@ -1171,6 +1179,11 @@ class AcpListener(sublime_plugin.EventListener):
         if not is_chat(view) or not fuse.ok(view, "on_selection_modified"):
             return
         sel = view.sel()
+        if view.settings().get("acp.threads"):
+            # A list has nothing to type into: no cursor, even after a click.
+            if len(sel):
+                sel.clear()
+            return
         top = top_of(view)
         last = max(top, view.size() - 2)
         if view.size() < top + 2:
@@ -1189,6 +1202,12 @@ class AcpListener(sublime_plugin.EventListener):
     def on_modified(self, view):
         if not is_chat(view) or not fuse.ok(view, "on_modified"):
             return
+        if view.settings().get("acp.threads"):
+            # A list's buffer stays one empty line.
+            if view.substr(sublime.Region(0, view.size())) != "\n":
+                view.run_command("acp_replace", {"text": "\n"})
+                view.sel().clear()
+            return
         # Typing changes nothing drawn: the hints phantom is anchored at the
         # box's foot and moves with the text by itself.  Only a repair (a
         # guard line or padding put back) places it again.
@@ -1197,9 +1216,7 @@ class AcpListener(sublime_plugin.EventListener):
             view.run_command("acp_guard")
             if p and p.view == view:
                 p.place_hint()
-        # The thread list's search: the list follows what is typed.
-        if p and p.view == view and p.mode in ("threads", "mcp"):
-            p.query_changed()
+
 
     def on_post_save(self, view):
         """The MCP servers' file saved: the MCP page shows it at once."""

@@ -553,8 +553,8 @@ def chat_header(title: str, agent: str, c: Colors, m: Metrics, conn: Optional[st
 
 
 def threads_page(rows: List[Dict], sel: int, query: str, agent: str, c: Colors, m: Metrics) -> str:
-    """The thread list: a header with + New, then the threads grouped by
-    day, the selected one on a grey band.  The search is the box under it."""
+    """The thread list: a header with View MCP Servers and + New, then the
+    threads grouped by day, the selected one on a grey band."""
     new = ('<a href="new" style="{} background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
            'text-decoration: none;">+&nbsp;New</a>').format(SYSTEM, c.button, c.on_button, m.px(3), m.px(10), m.px(4))
     mcp = ('<a href="mcp" style="{} background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
@@ -687,9 +687,9 @@ def hint(thread: Dict, c: Colors, m: Metrics, mode: str = "chat", spinner=None) 
             SYSTEM, m.px(11.5), c.prose, m.px(8), m.px(14), c.accent, m.px(13), glyph, nb("  "),
             escape(label), nb("     "), c.muted, nb("⌘. stop"))
     if mode == "threads":
-        text = "type to search   ↑↓ move   ⏎ open   ⌘⌫ delete   ⌥T back"
+        text = "↑↓ move   ⏎ open   ⌘⌫ delete   ⌥T back"
     elif mode == "mcp":
-        text = "type to search   ↑↓ move   ⏎ on/off   ⌘⌫ delete   esc back"
+        text = "↑↓ move   ⏎ on/off   ⌘⌫ delete   esc back"
     else:
         text = "⏎ send   ⇧⏎ newline   @ file   / command   ⌥T threads"
     return '<body style="margin: 0; padding: 0;"><div style="{} font-size: {}px; color: {}; padding-top: {}px; padding-bottom: {}px;">{}</div></body>'.format(

@@ -87,9 +87,8 @@ Every message to and from the agents is in `ACP.log` in Sublime's cache folder
 
 `alt+t` (or the `‹` and the thread's name in the chat header) turns the panel into its
 thread list: a phantom with the threads grouped Pinned, Today, Yesterday, Earlier, the
-selected one on a grey band. The input box becomes its search: typing filters by title and
-last message. `enter` opens the selected thread, or starts a new one named after the search
-when nothing matches. **+ New** asks which of the five agents the thread is for.
+selected one on a grey band. The lists have no input box (the buffer is one empty line, no
+cursor); `↑↓` move and `enter` opens the selected thread. **+ New** asks which of the five agents the thread is for.
 "ACP: Threads (Quick Panel)" is the same list in Sublime's quick panel.
 
 ## How the panel is built
