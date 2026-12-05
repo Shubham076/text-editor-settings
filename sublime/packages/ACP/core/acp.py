@@ -107,8 +107,11 @@ class Connection:
 
     def start(self) -> None:
         log("[{}] start {} in {}".format(self.name, " ".join(self.command), self.cwd))
+        # A process group of its own: npx starts the agent as its child and
+        # does not pass a terminate on, so close() stops the whole group.
         self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, cwd=self.cwd, env=self.env, bufsize=0)
+                                     stderr=subprocess.PIPE, cwd=self.cwd, env=self.env, bufsize=0,
+                                     start_new_session=True)
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._read_err, daemon=True).start()
 
@@ -163,6 +166,8 @@ class Connection:
                 msg = json.loads(line)
             except ValueError:
                 continue  # an agent printing something else on stdout
+            if not isinstance(msg, dict):
+                continue  # valid JSON but no message (a number, a list)
             if "method" in msg and "id" in msg:
                 main(self.on_request, msg["id"], msg["method"], msg.get("params") or {})
             elif "method" in msg:
@@ -188,11 +193,18 @@ class Connection:
             log("[{}] stderr {}".format(self.name, line))
 
     def close(self) -> None:
-        if self.alive():
+        """Stop the agent and everything it started (its process group)."""
+        if not self.alive():
+            return
+        import signal
+        try:
+            os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+        except Exception:
             try:
                 self.proc.terminate()
             except Exception:
                 pass
+        log("[{}] stopped".format(self.name))
 
 
 # An ACP agent -------------------------------------------------------------

@@ -1267,6 +1267,20 @@ class AcpListener(sublime_plugin.EventListener):
     def on_pre_close_window(self, window):
         close_acp_views(window)
 
+    def on_exit(self):
+        """Quitting Sublime: it does not unload the package, so this is the
+        one chance to stop the agents (else they keep running) and the tools
+        server, and to close the ACP tabs (kept out of the saved session if
+        Sublime saves after this; the startup close covers it if not)."""
+        for w in sublime.windows():
+            try:
+                close_acp_views(w)
+            except Exception:
+                pass
+        client.close_all()
+        from .tools import server
+        server.stop()
+
     def on_post_save(self, view):
         """The MCP servers' file saved: the MCP page shows it at once."""
         if view.file_name() and os.path.realpath(view.file_name()) == os.path.realpath(mcpfile.path()):
