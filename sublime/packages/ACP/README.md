@@ -3,8 +3,10 @@
 A chat panel for agents that speak the [Agent Client Protocol](https://agentclientprotocol.com),
 built to the mock "ACP chat window for Sublime".
 
-Six agents are supported, picked per thread when you start one: **Claude**, **Codex**,
-**Copilot**, **OpenCode**, **Antigravity** and **Local** (any server with the OpenAI API). The model picker
+Agents, picked per thread when you start one: **Claude**, **Codex**, **Copilot**,
+**OpenCode**, **Antigravity**, **Grok**, **Gemini CLI**, **Cursor**, **Kimi**, **Augment**,
+**Kiro**, **Mistral Vibe**, **OpenHands**, **Junie**, and **Local** (any server with the
+OpenAI API). The model picker
 lists the thread's agent's models.
 
 | Keys | Command | What it does |
@@ -23,9 +25,18 @@ lists the thread's agent's models.
 | :--- | :--- |
 | Claude | `npx -y @agentclientprotocol/claude-agent-acp` |
 | Codex | `npx -y @agentclientprotocol/codex-acp` |
-| Copilot | `copilot --acp` |
+| Copilot | `copilot --acp --stdio` |
 | OpenCode | `opencode acp` |
 | Antigravity | `agy acp` (Google's Antigravity CLI; sign in once with `agy acp --login`) |
+| Grok | `grok agent stdio` (xAI Grok Build) |
+| Gemini CLI | `gemini --acp` |
+| Cursor | `cursor-agent acp` |
+| Kimi | `kimi acp` |
+| Augment | `auggie --acp` |
+| Kiro | `kiro-cli acp` |
+| Mistral Vibe | `vibe-acp` |
+| OpenHands | `openhands acp` |
+| Junie | `junie --acp true` |
 | Local | no process: the OpenAI API at `base_url` (`/chat/completions`, streamed); chat only, no tools |
 
 `core/acp.py` runs each agent as one process (shared by all its threads, one ACP session a
@@ -38,7 +49,10 @@ Agents get your login shell's environment (so `npx` from nvm is found).
 `core/session.py` turns `session/update` into the thread: text and thinking stream in,
 tool calls become cards that update in place (a diff shows its lines, "open diff" opens a
 unified diff), plans become a checklist, the agent's `/commands` fill the `/` completions,
-its modes and models fill the chips. It answers the agent's requests:
+its modes, models and reasoning effort fill the chips. ACP session config options win:
+category `model`, `mode` and `thought_level` (the **effort** chip, shown only when the agent
+offers one), each set with `session/set_config_option`, whose reply (every option's current
+value) refreshes the chips. It answers the agent's requests:
 `session/request_permission` becomes a card with the agent's own options, and
 `fs/read_text_file` reads an open buffer before the disk (unsaved edits included);
 `fs/write_text_file` writes the file and reloads it if it is open and unmodified.
@@ -89,7 +103,7 @@ Every message to and from the agents is in `ACP.log` in Sublime's cache folder
 `alt+t` (or `‹` in the row over the input box, next to `+` for a new thread) turns the
 panel into its thread list: a phantom with the threads grouped Pinned, Today, Yesterday, Earlier, the
 selected one on a grey band. The lists have no input box (the buffer is one empty line, no
-cursor); `↑↓` move and `enter` opens the selected thread. **+ New** asks which of the six agents the thread is for.
+cursor); `↑↓` move and `enter` opens the selected thread. **+ New** asks which agent the thread is for.
 "ACP: Threads (Quick Panel)" is the same list in Sublime's quick panel.
 
 ## How the panel is built

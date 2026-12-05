@@ -516,6 +516,9 @@ def chips(thread: Dict, c: Colors, m: Metrics) -> str:
     picks = [("model", (model or "model") + " ▾")]
     if thread.get("modes") or thread.get("mode"):
         picks.append(("mode", "mode: " + name_of(thread.get("mode"), thread.get("modes")) + " ▾"))
+    if thread.get("efforts"):
+        # Only when the agent offers it (an ACP thought_level option).
+        picks.append(("effort", "effort: " + name_of(thread.get("effort"), thread.get("efforts")) + " ▾"))
     for href, text in picks:
         items.append((pill.format(href=href, label=nb(text), **common), width(text)))
     for j, item in enumerate(thread["context"]):

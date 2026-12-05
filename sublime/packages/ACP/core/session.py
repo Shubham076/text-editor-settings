@@ -234,19 +234,45 @@ class Client:
         if not sid:
             return
         via = thread.get("model_via", "set_model")
-        cb = lambda r, e: e and note(thread, "Could not switch the model: {}".format(e), "error")
         if via == "set_model":
-            agent.set_model(sid, model_id, cb)
+            agent.set_model(sid, model_id, lambda r, e: e and note(thread, "Could not switch the model: {}".format(e), "error"))
         else:
-            agent.set_config_option(sid, via, model_id, cb)
+            self._set_option(window, thread, via, model_id, "model")
 
     def choose_mode(self, window: sublime.Window, thread: Dict, mode_id: str) -> None:
         agent = self.agent(thread.get("provider", "claude"))
         thread["mode"] = mode_id
         store.save(thread)
-        if thread.get("session_id"):
+        if not thread.get("session_id"):
+            return
+        if thread.get("mode_via"):
+            self._set_option(window, thread, thread["mode_via"], mode_id, "mode")
+        else:
             agent.set_mode(thread["session_id"], mode_id,
                            lambda r, e: e and note(thread, "Could not switch the mode: {}".format(e), "error"))
+
+    def choose_effort(self, window: sublime.Window, thread: Dict, value: str) -> None:
+        """The effort chip: the agent's thought_level option."""
+        thread["effort"] = value
+        store.save(thread)
+        if thread.get("session_id") and thread.get("effort_via"):
+            self._set_option(window, thread, thread["effort_via"], value, "effort")
+
+    def _set_option(self, window: sublime.Window, thread: Dict, config_id: str, value: str, what: str) -> None:
+        """session/set_config_option.  The reply is every option with its
+        current value (one change can change others, as a model's efforts),
+        so the chips are read again from it."""
+        agent = self.agent(thread.get("provider", "claude"))
+        wid = window.id()
+
+        def done(result, err) -> None:
+            if err:
+                note(thread, "Could not switch the {}: {}".format(what, err), "error")
+            elif result and result.get("configOptions"):
+                read_modes_models(thread, result)
+                store.save(thread)
+            self.redraw(wid, scroll=False)
+        agent.set_config_option(thread["session_id"], config_id, value, done)
 
     # From the agent
 
@@ -404,9 +430,32 @@ def apply_update(thread: Dict, u: Dict) -> None:
         read_modes_models(thread, {"configOptions": u.get("configOptions") or []})
 
 
+EFFORT_IDS = ("effort", "reasoning_effort", "reasoning", "thought_level", "thinking", "thinking_level")
+
+
+def _choices(opt: Dict) -> List[tuple]:
+    """A select option's choices as (value, name, description), groups
+    flattened (ACP lets an agent group them)."""
+    out = []
+    for c in opt.get("options") or []:
+        if not isinstance(c, dict):
+            continue
+        if "group" in c and isinstance(c.get("options"), list):
+            out += [(x.get("value"), x.get("name") or x.get("value"), x.get("description") or "")
+                    for x in c["options"] if isinstance(x, dict)]
+        else:
+            out.append((c.get("value"), c.get("name") or c.get("value"), c.get("description") or ""))
+    return out
+
+
 def read_modes_models(thread: Dict, result: Dict) -> None:
-    """Modes and models from session/new (or a config update): the stable
-    `modes`, the `models` some agents send, or `configOptions`."""
+    """Modes, models and effort from session/new, session/load, a config
+    update or a set_config_option reply.
+
+    `modes` (deprecated) and `models` (some agents) first; then
+    `configOptions`, which win when present: an option of category "model",
+    "mode" or "thought_level" (reasoning effort; or a known id such as
+    "effort") fills that chip, with the option's id kept to set it."""
     modes = result.get("modes")
     if modes:
         thread["modes"] = [(m.get("id"), m.get("name") or m.get("id"), m.get("description") or "")
@@ -419,13 +468,18 @@ def read_modes_models(thread: Dict, result: Dict) -> None:
         thread["model"] = models.get("currentModelId") or thread.get("model")
         thread["model_via"] = "set_model"
     for opt in result.get("configOptions") or []:
+        if not isinstance(opt, dict) or opt.get("type", "select") != "select":
+            continue
         oid = str(opt.get("id", ""))
-        if "model" in oid.lower() or str(opt.get("category", "")).lower() == "model":
-            choices = opt.get("options") or []
-            thread["models"] = [(c.get("value"), c.get("name") or c.get("value"), c.get("description") or "")
-                                for c in choices if isinstance(c, dict)]
-            thread["model"] = opt.get("currentValue") or thread.get("model")
-            thread["model_via"] = oid
+        cat = str(opt.get("category") or "").lower()
+        current = opt.get("currentValue")
+        if cat == "model" or (not cat and oid.lower() == "model"):
+            thread["models"], thread["model"], thread["model_via"] = _choices(opt), current, oid
+        elif cat == "thought_level" or (not cat and oid.lower() in EFFORT_IDS):
+            thread["efforts"], thread["effort"], thread["effort_via"] = _choices(opt), current, oid
+            thread["effort_label"] = opt.get("name") or "effort"
+        elif cat == "mode" or (not cat and oid.lower() == "mode"):
+            thread["modes"], thread["mode"], thread["mode_via"] = _choices(opt), current, oid
 
 
 def diff_lines(old: str, new: str, limit: int = 14) -> List[tuple]:

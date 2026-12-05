@@ -7,5 +7,6 @@
     {"caption": "ACP: Rename Thread", "command": "acp_rename_thread"},
     {"caption": "ACP: Add MCP Server", "command": "acp_mcp_edit"},
     {"caption": "ACP: Choose Model", "command": "acp_pick", "args": {"what": "model"}},
-    {"caption": "ACP: Choose Mode", "command": "acp_pick", "args": {"what": "mode"}}
+    {"caption": "ACP: Choose Mode", "command": "acp_pick", "args": {"what": "mode"}},
+    {"caption": "ACP: Choose Effort", "command": "acp_pick", "args": {"what": "effort"}}
 ]

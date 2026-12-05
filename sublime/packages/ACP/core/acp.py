@@ -4,7 +4,9 @@ as one JSON object a line over its stdin and stdout.
 
     Connection   the process and the JSON-RPC plumbing (ids, replies,
                  requests and notifications from the agent)
-    Agent        one ACP agent (Claude, Codex, Copilot, OpenCode, Antigravity):
+    Agent        one ACP agent (Claude, Codex, Copilot, OpenCode, Antigravity,
+                 Grok, Gemini CLI, Cursor, Kimi, Augment, Kiro, Mistral Vibe,
+                 OpenHands, Junie):
                  initialize once, then sessions, prompts, cancel, modes
     LocalAgent   the "Local" provider: no ACP agent exists for a plain
                  OpenAI-compatible server, so this speaks its HTTP API and
@@ -478,9 +480,18 @@ def _block_text(b: Dict) -> str:
 DEFAULT_COMMANDS = {
     "claude": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
     "codex": ["npx", "-y", "@agentclientprotocol/codex-acp"],
-    "copilot": ["copilot", "--acp"],
+    "copilot": ["copilot", "--acp", "--stdio"],
     "opencode": ["opencode", "acp"],
     "antigravity": ["agy", "acp"],
+    "grok": ["grok", "agent", "stdio"],
+    "gemini": ["gemini", "--acp"],
+    "cursor": ["cursor-agent", "acp"],
+    "kimi": ["kimi", "acp"],
+    "augment": ["auggie", "--acp"],
+    "kiro": ["kiro-cli", "acp"],
+    "vibe": ["vibe-acp"],
+    "openhands": ["openhands", "acp"],
+    "junie": ["junie", "--acp", "true"],
 }
 
 

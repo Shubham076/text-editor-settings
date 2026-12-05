@@ -1,5 +1,6 @@
 {
-    // The agent a new thread uses when none is picked: claude, codex, copilot, opencode, antigravity, local.
+    // The agent a new thread uses when none is picked: claude, codex, copilot, opencode,
+    // antigravity, grok, gemini, cursor, kimi, augment, kiro, vibe, openhands, junie, local.
     "default_provider": "claude",
 
     // How each agent is started.  Claude and Codex run Zed's ACP adapters
@@ -8,10 +9,21 @@
     "providers": {
         "claude": {"command": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"], "env": {}},
         "codex": {"command": ["npx", "-y", "@agentclientprotocol/codex-acp"], "env": {}},
-        "copilot": {"command": ["copilot", "--acp"], "env": {}},
+        "copilot": {"command": ["copilot", "--acp", "--stdio"], "env": {}},
         "opencode": {"command": ["opencode", "acp"], "env": {}},
         // Google Antigravity's CLI.  Sign in once with: agy acp --login
         "antigravity": {"command": ["agy", "acp"], "env": {}},
+        // The other ACP agents, as the official list starts them
+        // (https://agentclientprotocol.com/overview/agents).
+        "grok": {"command": ["grok", "agent", "stdio"], "env": {}},
+        "gemini": {"command": ["gemini", "--acp"], "env": {}},
+        "cursor": {"command": ["cursor-agent", "acp"], "env": {}},
+        "kimi": {"command": ["kimi", "acp"], "env": {}},
+        "augment": {"command": ["auggie", "--acp"], "env": {}},
+        "kiro": {"command": ["kiro-cli", "acp"], "env": {}},
+        "vibe": {"command": ["vibe-acp"], "env": {}},
+        "openhands": {"command": ["openhands", "acp"], "env": {}},
+        "junie": {"command": ["junie", "--acp", "true"], "env": {}},
 
         // Any server with the OpenAI API (Ollama, LM Studio, llama.cpp, vLLM...).
         // Chat only: it has no tools.

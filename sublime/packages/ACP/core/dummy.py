@@ -9,7 +9,7 @@ from typing import Dict, List
 
 AGENT = "claude-code"
 
-# The six agents the panel supports: (key, name, what it runs, models).
+# The agents the panel supports: (key, name, what it runs, models).
 # Model names other than Claude's are placeholders until each agent reports
 # its own list over ACP.
 PROVIDERS = [
@@ -29,6 +29,33 @@ PROVIDERS = [
     ]),
     ("antigravity", "Antigravity", "Google Antigravity CLI over ACP (agy acp)", [
         ("antigravity-default", "Default", "the agent's own default model"),
+    ]),
+    ("grok", "Grok", "xAI Grok Build CLI over ACP (grok agent stdio)", [
+        ("grok-default", "Default", "the agent's own default model"),
+    ]),
+    ("gemini", "Gemini CLI", "Google Gemini CLI over ACP (gemini --acp)", [
+        ("gemini-default", "Default", "the agent's own default model"),
+    ]),
+    ("cursor", "Cursor", "Cursor Agent CLI over ACP (cursor-agent acp)", [
+        ("cursor-default", "Default", "the agent's own default model"),
+    ]),
+    ("kimi", "Kimi", "Moonshot Kimi CLI over ACP (kimi acp)", [
+        ("kimi-default", "Default", "the agent's own default model"),
+    ]),
+    ("augment", "Augment", "Augment Code's Auggie CLI over ACP (auggie --acp)", [
+        ("augment-default", "Default", "the agent's own default model"),
+    ]),
+    ("kiro", "Kiro", "Kiro CLI over ACP (kiro-cli acp)", [
+        ("kiro-default", "Default", "the agent's own default model"),
+    ]),
+    ("vibe", "Mistral Vibe", "Mistral Vibe over ACP (vibe-acp)", [
+        ("vibe-default", "Default", "the agent's own default model"),
+    ]),
+    ("openhands", "OpenHands", "OpenHands CLI over ACP (openhands acp)", [
+        ("openhands-default", "Default", "the agent's own default model"),
+    ]),
+    ("junie", "Junie", "JetBrains Junie CLI over ACP (junie --acp true)", [
+        ("junie-default", "Default", "the agent's own default model"),
     ]),
     ("local", "Local", "any server with the OpenAI API (base URL in settings)", [
         ("local-default", "Default", "whatever the server serves"),

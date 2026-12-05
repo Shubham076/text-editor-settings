@@ -556,7 +556,7 @@ class Panel:
             self.send()
         elif kind == "add":
             self.window.run_command("acp_add_selection")
-        elif kind in ("model", "mode"):
+        elif kind in ("model", "mode", "effort"):
             self.window.run_command("acp_pick", {"what": kind})
         elif kind == "ctx":
             del t["context"][int(rest)]
@@ -895,7 +895,7 @@ class acp_rename_thread(sublime_plugin.WindowCommand):
 
 
 class acp_new_thread(sublime_plugin.WindowCommand):
-    """+ New: pick the agent for the new thread, one of the six."""
+    """+ New: pick the agent for the new thread (dummy.PROVIDERS)."""
 
     def run(self, title: str = "") -> None:
         items = [sublime.QuickPanelItem(name, detail, "", (sublime.KIND_ID_NAVIGATION, name[0], "agent"))
@@ -950,6 +950,8 @@ class acp_pick(sublime_plugin.WindowCommand):
         t = p0.thread
         if what == "model":
             choices = t.get("models") or dummy.models_for(t.get("provider", "claude"))
+        elif what == "effort":
+            choices = t.get("efforts") or []
         else:
             choices = t.get("modes") or [(k, k, d) for k, d in dummy.MODES]
         keys = [k for k, _, _ in choices]
@@ -964,6 +966,8 @@ class acp_pick(sublime_plugin.WindowCommand):
                 return
             if what == "model":
                 client.choose_model(self.window, t, keys[i])
+            elif what == "effort":
+                client.choose_effort(self.window, t, keys[i])
             else:
                 client.choose_mode(self.window, t, keys[i])
             p = panels.get(self.window.id())
@@ -971,7 +975,7 @@ class acp_pick(sublime_plugin.WindowCommand):
                 p.draw()
                 self.window.focus_view(p.view)
         self.window.show_quick_panel(items, done, selected_index=keys.index(t.get(what)) if t.get(what) in keys else 0,
-                                     placeholder="Model" if what == "model" else "Mode")
+                                     placeholder={"model": "Model", "effort": "Effort"}.get(what, "Mode"))
 
 
 class acp_browse_files(sublime_plugin.TextCommand):
