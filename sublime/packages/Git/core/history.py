@@ -23,11 +23,14 @@ from . import actions, drawn
 
 
 __all__ = (
+    "git_tab_toggle",
     "git_tab_open_history",
     "git_tab_select",
     "GitTabListener",
 )
 
+ROW_EXTRA = 12          # px a history row has beyond the editor's line padding...
+ROW_SCALE = 0.5         # ...and that whole space halved: 14 px with the editor's 16
 HISTORY_SETTING = "git_tab.history"
 PANEL_SETTING = "git_tab.panel"
 LAYOUT_KEY = "git_tab.layout"
@@ -176,6 +179,18 @@ VIEW_SETTINGS = {
 }
 
 
+class git_tab_toggle(WindowCommand):
+    """alt+g: the Git tab open, or closed when it is open (closing its history
+    closes its panel and puts the layout back)."""
+
+    def run(self) -> None:
+        history = next((v for v in self.window.views() if v.settings().get(HISTORY_SETTING)), None)
+        if history:
+            history.close()
+        else:
+            self.window.run_command("git_tab_open_history")
+
+
 class git_tab_open_history(WindowCommand):
     """The Git tab with the repository's own history and changes."""
 
@@ -237,8 +252,10 @@ def open_tab(window: sublime.Window, data: Data) -> None:
         s.set(setting, True)
         for key, value in VIEW_SETTINGS.items():
             s.set(key, value)
-        s.set("line_padding_bottom", below)
-        s.set("git_tab.pad", below)
+        # The history's rows: the editor's line padding and ROW_EXTRA, scaled by ROW_SCALE.
+        pad = int(round((below + ROW_EXTRA) * ROW_SCALE)) if setting == HISTORY_SETTING else below
+        s.set("line_padding_bottom", pad)
+        s.set("git_tab.pad", pad)
         v.set_syntax_file(SYNTAX)
         v.set_scratch(True)
         v.set_name(name)
@@ -422,7 +439,8 @@ class Controller:
         v = self.history
         pad = v.settings().get("git_tab.pad", 0) or 0
         line = v.line_height() or 1
-        self.shapes = graph(self.commits, ((line - pad) / 2) / line, self.col.bg)
+        # The text sits under half the padding (_row_html): the dots at its middle.
+        self.shapes = graph(self.commits, (pad // 2 + (line - pad) / 2) / line, self.col.bg)
         self.widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
         self.draw_history()
         self.draw_panel()
@@ -536,9 +554,10 @@ class Controller:
                 inner += cell(date_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(c.age)), "right")
         return (
             '<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.history) + '">'
-            '<a href="{i}" style="text-decoration: none; display: block; width: {w}px; padding-bottom: {pb}px;{bg}">'
-            '{inner}</a></body>'
-        ).format(i=i, w=self.row_px, pb=pad, bg=" background-color: {};".format(bg) if bg else "", inner=inner)
+            '<a href="{i}" style="text-decoration: none; display: block; width: {w}px; padding-top: {pt}px;'
+            ' padding-bottom: {pb}px;{bg}">{inner}</a></body>'
+        ).format(i=i, w=self.row_px, pt=pad // 2, pb=pad - pad // 2,
+                 bg=" background-color: {};".format(bg) if bg else "", inner=inner)
 
     def _phantoms(self) -> None:
         v = self.history

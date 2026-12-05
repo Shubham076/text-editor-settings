@@ -1,5 +1,5 @@
 [
-    {"keys": ["alt+g"], "command": "git_tab_open_history"},
+    {"keys": ["alt+g"], "command": "git_tab_toggle"},
     {"keys": ["up"], "command": "git_tab_select", "args": {"delta": -1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
     {"keys": ["down"], "command": "git_tab_select", "args": {"delta": 1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},
     {"keys": ["k"], "command": "git_tab_select", "args": {"delta": -1}, "context": [{"key": "setting.git_tab.history", "operator": "equal", "operand": true}]},

@@ -349,10 +349,15 @@ class Changes:
         title = os.path.basename(self.path) if self.one and self.path else "Changes"
         self.view.set_name(("Commit " + self.commit[:8] + ": " if self.commit else "") + title
                            if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
-        if self.one and self.path:
-            syntax = sublime.find_syntax_for_file(self.path)
-            if syntax and self.view.settings().get("syntax") != syntax.path:
-                self.view.assign_syntax(syntax)
+        # One syntax per view: one file shows in its own (Python for a .py
+        # and so on); every file together stays plain text.
+        syntax = sublime.find_syntax_for_file(self.path) if self.one and self.path else None
+        if syntax is None:
+            syntax = sublime.syntax_from_path("Packages/Text/Plain text.tmLanguage")
+        if syntax and self.view.settings().get("syntax") != syntax.path:
+            self.view.assign_syntax(syntax)
+            if self.left and self.left.is_valid():
+                self.left.assign_syntax(syntax)
         position = self.view.viewport_position()
         self.draw()
         if self.split:
@@ -513,7 +518,10 @@ class Changes:
             phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
                                             sublime.LAYOUT_BLOCK, self._navigate))
         for line, html in pills:
-            phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body(html),
+            # One blank before the end: the end may also hold the next
+            # header's block, and two phantoms at one point swap.
+            end = v.line(v.text_point(line, 0)).end()
+            phantoms.append(sublime.Phantom(sublime.Region(max(v.text_point(line, 0), end - 1)), self._body(html),
                                             sublime.LAYOUT_INLINE, self._navigate))
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         cell_w = (nw + 2) * em
@@ -709,7 +717,8 @@ class Changes:
             if side == "r":
                 for line, icons, tag in pills:
                     chars = len(view.substr(view.line(view.text_point(line, 0))))
-                    out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
+                    end = view.line(view.text_point(line, 0)).end()
+                    out.append(sublime.Phantom(sublime.Region(max(view.text_point(line, 0), end - 1)),
                                                self._body(self._icons_pill(icons, tag, cols[side] - chars, pad, col)),
                                                sublime.LAYOUT_INLINE, self._navigate))
             (self.left_phantoms if side == "l" else self.phantoms).update(out)
