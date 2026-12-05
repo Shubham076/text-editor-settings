@@ -330,11 +330,26 @@ def tool_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
         if not text and msg.get("raw") is not None:
             import json
             text = json.dumps(msg["raw"], indent=1)[:1500]
-        lines = (text or "(no output)").split("\n")[:14]
-        body = '<div style="padding-top: {}px; color: {}; line-height: {}px;">{}</div>'.format(
-            m.px(6), c.muted, m.px(18), "<br>".join(nb(fit(l, room(m, inner_w, 0))) for l in lines))
+        body = tool_output(text or "(no output)", c, m, inner_w, failed=msg.get("status") == "failed")
     return box(m, 7, 12, c.border, "", '<div style="color: {};">{}</div>{}'.format(c.muted, row, body),
                extra="{} font-size: {}px;".format(m.mono, m.px(12)))
+
+
+def tool_output(text: str, c: Colors, m: Metrics, width: int, failed: bool = False, limit: int = 40) -> str:
+    """A tool's output in its open card, whole lines wrapped (never cut, so
+    an error reads to its end); ``` fences dropped (agents send output
+    fenced), indentation kept; at most `limit` lines, then how many more."""
+    text = re.sub(r"^\s*```[\w+-]*\s*$", "", text.strip("\n"), flags=re.M).strip("\n")
+    lines = text.split("\n")
+    more = len(lines) - limit
+    out = []
+    for line in lines[:limit]:
+        lead = len(line) - len(line.lstrip(" "))
+        out.append("&nbsp;" * lead + escape(line.lstrip(" ")))
+    if more > 0:
+        out.append('<span style="color: {};">… {} more line{}</span>'.format(c.muted, more, "s" if more > 1 else ""))
+    return '<div style="padding-top: {}px; width: {}px; color: {}; line-height: {}px;">{}</div>'.format(
+        m.px(6), width, c.red if failed else c.muted, m.px(18), "<br>".join(out))
 
 
 def diff_card(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
@@ -552,6 +567,27 @@ def chat_header(title: str, agent: str, c: Colors, m: Metrics, conn: Optional[st
         cell(m.W - rw, left) + cell(rw, right, "right"))
 
 
+def button_w(m: Metrics, label: str, size: float = 13) -> float:
+    """A button's width: its label in the system font (~0.6em a character)
+    and its padding."""
+    return len(label) * size * m.k * 0.6 + 2 * m.px(10) + m.px(4)
+
+
+def header_row(m: Metrics, c: Colors, left: str, left_chars: int, buttons, gap: str) -> str:
+    """A list page's header: the title on the left, buttons on the right; in
+    a panel too narrow for both on one line, the buttons go on their own row
+    under the title (a row that wraps by itself lands out of line)."""
+    bw = sum(button_w(m, label) for _, label in buttons) + m.px(12) * (len(buttons) - 1)
+    lw = left_chars * m.cw(13) + m.px(16)
+    html_buttons = gap.join(b for b, _ in buttons)
+    style = '{} font-size: {}px; color: {}; width: {}px; padding-bottom: {}px; border-bottom: 1px solid {};'.format(
+        m.mono, m.px(13), c.muted, m.W, m.px(14), c.rule)
+    if lw + bw <= m.W:
+        return '<div style="{}">{}{}</div>'.format(style, cell(m.W - bw, left), cell(bw, html_buttons, "right"))
+    return '<div style="{}"><div>{}</div><div style="padding-top: {}px;">{}</div></div>'.format(
+        style, left, m.px(10), html_buttons)
+
+
 def threads_page(rows: List[Dict], sel: int, query: str, agent: str, c: Colors, m: Metrics) -> str:
     """The thread list: a header with View MCP Servers and + New, then the
     threads grouped by day, the selected one on a grey band."""
@@ -560,9 +596,9 @@ def threads_page(rows: List[Dict], sel: int, query: str, agent: str, c: Colors, 
     mcp = ('<a href="mcp" style="{} background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
            'text-decoration: none;">View&nbsp;MCP&nbsp;Servers</a>').format(SYSTEM, c.button, c.on_button, m.px(3), m.px(10), m.px(4))
     left = '<span style="color: {};">{}</span>{}Threads'.format(c.accent, nb("◆ " + agent), nb("  ·  "))
-    right = mcp + '<span style="font-size: {}px;">&nbsp;&nbsp;</span>'.format(m.px(8)) + new
-    head = '<div style="{} font-size: {}px; color: {}; width: {}px; padding-bottom: {}px; border-bottom: 1px solid {};">{}</div>'.format(
-        m.mono, m.px(13), c.muted, m.W, m.px(14), c.rule, two_sides(m, m.W, left, right, 27, 13))
+    gap = '<span style="font-size: {}px;">&nbsp;&nbsp;</span>'.format(m.px(8))
+    head = header_row(m, c, left, len("◆ " + agent + "  ·  Threads"),
+                      [(mcp, "View MCP Servers"), (new, "+ New")], gap)
     parts = [head]
     if not rows:
         msg = "No thread matches “{}”. ⏎ starts a new one with it as the title.".format(query) if query else "No threads yet. ⏎ starts one."
@@ -624,8 +660,7 @@ def mcp_page(rows: List[Dict], sel: int, query: str, c: Colors, m: Metrics) -> s
     back = btn.format(href="threads", label="‹", **dict(common, px=m.px(8)))
     left = '{}{}<span style="color: {};">{}</span>{}MCP servers'.format(back, nb("  "), c.accent, nb("◆ acp"), nb("  ·  "))
     add = btn.format(href="mcp-add", label="+&nbsp;Add", **common)
-    head = '<div style="{} font-size: {}px; color: {}; width: {}px; padding-bottom: {}px; border-bottom: 1px solid {};">{}</div>'.format(
-        m.mono, m.px(13), c.muted, m.W, m.px(14), c.rule, two_sides(m, m.W, left, add, 7, 13))
+    head = header_row(m, c, left, len("‹   ◆ acp  ·  MCP servers") + 2, [(add, "+ Add")], "")
     parts = [head, '<div style="{} font-size: {}px; color: {}; padding: {}px {}px {}px {}px;">{}</div>'.format(
         SYSTEM, m.px(11.5), c.muted, m.px(12), m.px(4), m.px(4), m.px(4),
         "Given to every new session. Changes apply to the next session started.")]

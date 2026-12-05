@@ -324,6 +324,8 @@ def tool_fields(msg: Dict, u: Dict) -> None:
         msg["text"] = "\n".join(t for t in texts if t)
         if diffs and "_shown" not in msg:
             msg["open"], msg["_shown"] = True, True   # an edit shows its lines
+    if u.get("status") == "failed" and "_failed_shown" not in msg:
+        msg["open"], msg["_failed_shown"] = True, True   # a failure shows its error
 
 
 def apply_update(thread: Dict, u: Dict) -> None:
