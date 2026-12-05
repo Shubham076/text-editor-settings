@@ -685,9 +685,8 @@ def restore_layout(window: sublime.Window) -> None:
 def open_panel(window: sublime.Window, focus: bool = True) -> Panel:
     p = panels.get(window.id())
     if not (p and p.view.is_valid()) and any(is_chat(v) for v in window.views()):
-        # An ACP tab this module has no Panel for: closed, then a fresh one.
-        close_acp_views(window)
-        p = None
+        adopt(window, "open_panel")
+        p = panels.get(window.id())
     if p and p.view.is_valid():
         if focus:
             window.focus_view(p.view)
@@ -729,6 +728,50 @@ def close_panel(window: sublime.Window) -> None:
     sublime.set_timeout(lambda: restore_layout(window), 50)
 
 
+def life(text: str) -> None:
+    """Opening, closing, quitting and starting: in ACP.log, tagged [life]."""
+    from .acp import log
+    log("[life] " + text)
+
+
+def is_orphan(view: Optional[sublime.View]) -> bool:
+    """An ACP tab with no panel behind it: one a session or a workspace
+    brought back by itself."""
+    if not is_chat(view) or view.settings().get("acp.closing") or not view.window():
+        return False
+    p = panels.get(view.window().id())
+    return not (p and p.view == view)
+
+
+def adopt(window: sublime.Window, why: str) -> None:
+    """An ACP tab with no panel behind it (a session restored it after a
+    quit that was not cmd+Q, or this package was reloaded): make it a
+    working panel again, in place.  Nothing is closed at startup."""
+    if window.id() in panels and panels[window.id()].view.is_valid():
+        return
+    chats = [v for v in window.views() if is_chat(v) and not v.settings().get("acp.closing")]
+    if not chats:
+        return
+    for extra in chats[1:]:          # one panel a window
+        extra.settings().set("acp.closing", True)
+        extra.close()
+    p = Panel(window, chats[0])
+    p.mode = "chat"
+    chats[0].settings().set("acp.threads", False)
+    p.set_composer(p.thread.get("draft", ""))
+    p.draw(scroll=True)
+    life("{}: ACP tab in window {} picked up as a panel again".format(why, window.id()))
+
+
+def adopt_later(view: sublime.View, why: str) -> None:
+    """Adopt `view`'s window's tab if it is still an orphan a moment later
+    (open_panel makes the tab just before its Panel exists)."""
+    def check() -> None:
+        if view.is_valid() and is_orphan(view):
+            adopt(view.window(), why)
+    sublime.set_timeout(check, 50)
+
+
 def close_acp_views(window: sublime.Window) -> None:
     """Every ACP tab in `window` closed, its draft kept, the layout put
     back (the panel's column taken away)."""
@@ -738,13 +781,34 @@ def close_acp_views(window: sublime.Window) -> None:
         p.gen += 1
     chats = [v for v in window.views() if is_chat(v)]
     group = window.get_view_index(chats[0])[0] if chats else -1
-    for v in chats:
-        v.settings().set("acp.closing", True)
-        v.close()
-    if window.settings().get(LAYOUT_KEY):
+    # Sublime closes a window when its last tab closes
+    # (close_windows_when_empty): never because of an ACP tab.  A restored
+    # window whose only tab is the ACP one vanished at startup.  The
+    # preference is off (in memory only) while the tabs close.
+    last = chats and len(window.sheets()) <= len(chats)
+    prefs = sublime.load_settings("Preferences.sublime-settings")
+    keep = prefs.get("close_windows_when_empty")
+    if last:
+        prefs.set("close_windows_when_empty", False)
+    try:
+        for v in chats:
+            v.settings().set("acp.closing", True)
+            v.close()
+    finally:
+        if last:
+            if keep is None:
+                prefs.erase("close_windows_when_empty")
+            else:
+                prefs.set("close_windows_when_empty", keep)
+            life("window {}: the ACP tab was its last tab; the window stays".format(window.id()))
+    had_layout = bool(window.settings().get(LAYOUT_KEY))
+    if had_layout:
         restore_layout(window)
     elif group >= 0:
         drop_column(window, group)
+    if chats or had_layout:
+        life("closed {} ACP tab(s) in window {}; layout {} -> {} group(s)".format(
+            len(chats), window.id(), "restored" if had_layout else "column dropped", window.num_groups()))
 
 
 def drop_column(window: sublime.Window, group: int) -> None:
@@ -758,13 +822,9 @@ def drop_column(window: sublime.Window, group: int) -> None:
         window.set_layout({"cols": [c / width for c in cols[:-1]], "rows": layout["rows"], "cells": cells[:-1]})
 
 
-def close_leftovers(window: Optional[sublime.Window] = None) -> None:
-    """ACP tabs that came back by themselves (a restored session, a project
-    switch's workspace, a reload of this package): closed, layouts put back.
-    The panel opens again with ctrl+\\."""
-    for w in ([window] if window else sublime.windows()):
-        if any(is_chat(v) for v in w.views()) or (w.settings().get(LAYOUT_KEY) and w.id() not in panels):
-            close_acp_views(w)
+def adopt_leftovers(why: str = "load") -> None:
+    for w in sublime.windows():
+        adopt(w, why)
 
 
 def redraw_all() -> None:
@@ -776,10 +836,14 @@ def watch_theme() -> None:
     prefs = sublime.load_settings("Preferences.sublime-settings")
     prefs.clear_on_change(WATCH_KEY)
     prefs.add_on_change(WATCH_KEY, lambda: sublime.set_timeout(redraw_all, 200))
-    # At once, not after a delay: Sublime has already drawn the windows of
-    # its saved session (and their ACP tabs) by the time this runs, and every
-    # moment the tab stays up is a flash on startup.
-    close_leftovers()
+    # Nothing is closed at startup: cmd+Q (acp_quit) keeps the tab out of the
+    # saved session; a tab that came back anyway is picked up as a panel.
+    windows = sublime.windows()
+    life("package loaded: {} window(s), ACP tabs: {}".format(
+        len(windows), sum(1 for w in windows for v in w.views() if is_chat(v))))
+    adopt_leftovers()
+    for delay in (500, 2000):       # windows still being restored
+        sublime.set_timeout(adopt_leftovers, delay)
 
 
 def unwatch_theme() -> None:
@@ -1008,6 +1072,28 @@ class acp_stop(sublime_plugin.TextCommand):
         p = panels.get(self.view.window().id()) if self.view.window() else None
         if p:
             p.stop()
+
+
+def close_everything(why: str) -> None:
+    """Before Sublime quits: every ACP tab closed (so none is saved with
+    the session and drawn again at the next start), agents stopped."""
+    life("{}: closing ACP tabs before the quit".format(why))
+    for w in sublime.windows():
+        try:
+            close_acp_views(w)
+        except Exception as e:
+            life("{}: closing in a window failed: {!r}".format(why, e))
+    client.close_all()
+
+
+class acp_quit(sublime_plugin.ApplicationCommand):
+    """cmd+Q while an ACP panel is open: close the panel, then quit.
+    Sublime saves its windows before any close event reaches a package, so
+    this is the only way the tab stays out of the saved session."""
+
+    def run(self) -> None:
+        close_everything("acp_quit")
+        sublime.run_command("exit")
 
 
 class acp_insert_at(sublime_plugin.TextCommand):
@@ -1261,14 +1347,16 @@ class AcpListener(sublime_plugin.EventListener):
 
 
     def on_pre_close_project(self, window):
+        life("on_pre_close_project: window {}".format(window.id()))
         # Quick Switch Project: the panel belongs to the project being left.
         # Closed now, it is not saved with that workspace either.
         close_acp_views(window)
 
     def on_load_project(self, window):
-        sublime.set_timeout(lambda: close_leftovers(window), 300)
+        sublime.set_timeout(lambda: adopt(window, "on_load_project"), 300)
 
     def on_pre_close_window(self, window):
+        life("on_pre_close_window: window {}".format(window.id()))
         close_acp_views(window)
 
     def on_exit(self):
@@ -1276,14 +1364,37 @@ class AcpListener(sublime_plugin.EventListener):
         one chance to stop the agents (else they keep running) and the tools
         server, and to close the ACP tabs (kept out of the saved session if
         Sublime saves after this; the startup close covers it if not)."""
-        for w in sublime.windows():
+        try:
+            windows = sublime.windows()
+            life("on_exit: {} window(s), ACP tabs: {}".format(
+                len(windows), sum(1 for w in windows for v in w.views() if is_chat(v))))
+        except Exception as e:
+            windows = []
+            life("on_exit: windows not readable: {!r}".format(e))
+        for w in windows:
             try:
                 close_acp_views(w)
-            except Exception:
-                pass
-        client.close_all()
-        from .tools import server
-        server.stop()
+            except Exception as e:
+                life("on_exit: closing in a window failed: {!r}".format(e))
+        try:
+            client.close_all()
+            from .tools import server
+            server.stop()
+            life("on_exit: agents and tools server stopped")
+        except Exception as e:
+            life("on_exit: stopping failed: {!r}".format(e))
+
+    def on_init(self, views):
+        """The views open as the package loads (a restored session's
+        included): an ACP tab among them is an orphan."""
+        chats = [v for v in views if is_chat(v)]
+        life("on_init: {} view(s), ACP tabs: {}".format(len(views), len(chats)))
+        for v in chats:
+            adopt_later(v, "on_init")
+
+    def on_load(self, view):
+        if is_orphan(view):
+            adopt_later(view, "on_load")
 
     def on_post_save(self, view):
         """The MCP servers' file saved: the MCP page shows it at once."""
@@ -1292,18 +1403,32 @@ class AcpListener(sublime_plugin.EventListener):
                 if p.mode == "mcp":
                     p.draw()
 
+    def on_window_command(self, window, name, args):
+        # The menu's Quit (and anything else running "exit"), if Sublime
+        # sends it through here.
+        if name == "exit":
+            close_everything("exit command")
+        return None
+
     def on_query_context(self, view, key, operator, operand, match_all):
         """acp.panel_open: this window has the ACP panel open (for a key such
-        as super+shift+k that goes to the panel when it is there)."""
-        if key != "acp.panel_open":
+        as super+shift+k that goes to the panel when it is there).
+        acp.any_open: some window has one (for cmd+Q)."""
+        if key not in ("acp.panel_open", "acp.any_open"):
             return None
-        w = view.window()
-        p = panels.get(w.id()) if w else None
-        value = bool(p and p.view.is_valid())
+        if key == "acp.any_open":
+            value = any(is_chat(v) for w in sublime.windows() for v in w.views())
+        else:
+            w = view.window()
+            p = panels.get(w.id()) if w else None
+            value = bool(p and p.view.is_valid())
         want = True if operand is None else bool(operand)
         return value == want if operator in (sublime.OP_EQUAL, None) else value != want
 
     def on_activated(self, view):
+        if is_orphan(view):
+            adopt_later(view, "on_activated")
+            return
         # A project's own scheme, or the system's light/dark switch, has no
         # event: look again when the panel comes to the front.
         if is_chat(view) and view.window():
@@ -1326,6 +1451,6 @@ class AcpListener(sublime_plugin.EventListener):
 
 __all__ = [
     "acp_toggle_panel", "acp_add_selection", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
-    "acp_mcp_edit", "acp_insert_at",
+    "acp_mcp_edit", "acp_insert_at", "acp_quit",
     "acp_send", "acp_stop", "acp_replace", "acp_guard", "acp_join", "acp_noop", "AcpListener",
 ]

@@ -17,6 +17,7 @@ lists the thread's agent's models.
 | `alt+t` | `acp_toggle_threads` | The panel's thread list, or back to the chat |
 | `enter` / `shift+enter` | `acp_send` / newline | In the panel |
 | `super+.` | `acp_stop` | Stop the reply that is streaming |
+| `super+q` | `acp_quit` | With a panel open: close it, then quit Sublime |
 | `↑` `↓` `enter` `⌘⌫` `esc` | `acp_threads_key` | In the thread list: move, open, delete, back (each row also has a trash icon) |
 
 ## Agents and the protocol
@@ -96,7 +97,7 @@ HTTP and SSE go only to agents that support them. A project can add more in its 
 `"acp_mcp_servers"` (a list, each with a `"name"`). `"sublime_tools": false` leaves Sublime's tools out. Local gets no MCP servers.
 
 Every message to and from the agents is in `ACP.log` in Sublime's cache folder
-(`~/Library/Caches/Sublime Text/ACP.log`), with each agent's stderr; `"log": false` stops it.
+(`~/Library/Caches/Sublime Text/Cache/ACP.log`), with each agent's stderr; `"log": false` stops it.
 
 ## The thread list
 
@@ -130,10 +131,15 @@ scheme, theme, font or width changes (a Preferences listener plus a 500 ms check
 Sizes are the mock's px at 13px scaled to the editor's font size; the column is centred
 up to the mock's 760px, by setting the view's `margin`.
 
-ACP tabs never come back by themselves: when the package loads (a restart restoring the
-session, or saving `acp.py`), on Quick Switch Project, when a project loads, and when a
-window closes, any ACP tab is closed and its column taken away, the layout as it was.
-`ctrl+\` opens the panel again.
+Quitting and starting (each step is logged in `ACP.log` as `[life]`): Sublime saves its
+windows before any close event reaches a package, so `cmd+Q` with a panel open runs
+`acp_quit`: it closes the panel, then quits, and the saved window has no ACP tab. Nothing
+is closed at startup. If a tab does come back (a quit from the menu or the Dock, or saving
+`acp.py`, which reloads the package), it is picked up as a working panel again, in place.
+On Quick Switch Project and when a window closes, the panel is closed first, so it is not
+saved with that workspace. Closing an ACP tab never closes its window: when it is the
+window's last tab, `close_windows_when_empty` is switched off (in memory) for that moment.
+`ctrl+\` opens and closes the panel.
 
 ## Threads are kept
 

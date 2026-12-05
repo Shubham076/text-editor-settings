@@ -2,6 +2,9 @@
     {"keys": ["ctrl+\\"], "command": "acp_toggle_panel"},
     {"keys": ["ctrl+shift+\\"], "command": "acp_add_selection"},
     {"keys": ["alt+t"], "command": "acp_toggle_threads"},
+    // Quit with an ACP panel open: close it first, so it is not saved with
+    // the window and shown again at the next start.
+    {"keys": ["super+q"], "command": "acp_quit", "context": [{"key": "acp.any_open"}]},
 
     {"keys": ["enter"], "command": "acp_send", "context": [
         {"key": "setting.acp.chat", "operator": "equal", "operand": true},
