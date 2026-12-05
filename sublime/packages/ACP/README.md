@@ -115,5 +115,7 @@ scheme, theme, font or width changes (a Preferences listener plus a 500 ms check
 Sizes are the mock's px at 13px scaled to the editor's font size; the column is centred
 up to the mock's 760px, by setting the view's `margin`.
 
-Saving `acp.py` reloads the package; an open panel is picked up again with fresh dummy
-threads.
+ACP tabs never come back by themselves: when the package loads (a restart restoring the
+session, or saving `acp.py`), on Quick Switch Project, when a project loads, and when a
+window closes, any ACP tab is closed and its column taken away, the layout as it was.
+`ctrl+\` opens the panel again (threads live in memory and start fresh after a restart).

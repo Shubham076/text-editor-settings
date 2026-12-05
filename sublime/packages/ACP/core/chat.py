@@ -669,13 +669,10 @@ def restore_layout(window: sublime.Window) -> None:
 
 def open_panel(window: sublime.Window, focus: bool = True) -> Panel:
     p = panels.get(window.id())
-    if not (p and p.view.is_valid()):
-        # A chat view this module has no Panel for (an earlier load's): adopt it.
-        found = next((v for v in window.views() if is_chat(v)), None)
-        if found:
-            p = Panel(window, found)
-            p.set_composer(p.thread.get("draft", ""))
-            p.draw(scroll=True)
+    if not (p and p.view.is_valid()) and any(is_chat(v) for v in window.views()):
+        # An ACP tab this module has no Panel for: closed, then a fresh one.
+        close_acp_views(window)
+        p = None
     if p and p.view.is_valid():
         if focus:
             window.focus_view(p.view)
@@ -717,20 +714,42 @@ def close_panel(window: sublime.Window) -> None:
     sublime.set_timeout(lambda: restore_layout(window), 50)
 
 
-def rebind_leftovers() -> None:
-    """Panels left by an earlier load of this package (or a restored
-    session): give them a Panel again instead of closing them."""
-    for w in sublime.windows():
-        chats = [v for v in w.views() if is_chat(v)]
-        if not chats or w.id() in panels:
-            continue
-        # One panel a window: any extra is closed.
-        for extra in chats[1:]:
-            extra.settings().set("acp.closing", True)
-            extra.close()
-        p = Panel(w, chats[0])
-        p.set_composer(p.thread.get("draft", ""))
-        p.draw(scroll=True)
+def close_acp_views(window: sublime.Window) -> None:
+    """Every ACP tab in `window` closed, its draft kept, the layout put
+    back (the panel's column taken away)."""
+    p = panels.pop(window.id(), None)
+    if p and p.view.is_valid():
+        p.save_draft()
+        p.gen += 1
+    chats = [v for v in window.views() if is_chat(v)]
+    group = window.get_view_index(chats[0])[0] if chats else -1
+    for v in chats:
+        v.settings().set("acp.closing", True)
+        v.close()
+    if window.settings().get(LAYOUT_KEY):
+        restore_layout(window)
+    elif group >= 0:
+        drop_column(window, group)
+
+
+def drop_column(window: sublime.Window, group: int) -> None:
+    """No saved layout (it was lost with the session): take the panel's
+    group away if it is the last column and empty now."""
+    layout = window.layout()
+    cols, cells = layout["cols"], layout["cells"]
+    if (group == window.num_groups() - 1 and len(cols) > 2 and not window.views_in_group(group)
+            and cells[group][0] == len(cols) - 2):
+        width = cols[-2]
+        window.set_layout({"cols": [c / width for c in cols[:-1]], "rows": layout["rows"], "cells": cells[:-1]})
+
+
+def close_leftovers(window: Optional[sublime.Window] = None) -> None:
+    """ACP tabs that came back by themselves (a restored session, a project
+    switch's workspace, a reload of this package): closed, layouts put back.
+    The panel opens again with ctrl+\\."""
+    for w in ([window] if window else sublime.windows()):
+        if any(is_chat(v) for v in w.views()) or (w.settings().get(LAYOUT_KEY) and w.id() not in panels):
+            close_acp_views(w)
 
 
 def redraw_all() -> None:
@@ -742,7 +761,7 @@ def watch_theme() -> None:
     prefs = sublime.load_settings("Preferences.sublime-settings")
     prefs.clear_on_change(WATCH_KEY)
     prefs.add_on_change(WATCH_KEY, lambda: sublime.set_timeout(redraw_all, 200))
-    sublime.set_timeout(rebind_leftovers, 300)
+    sublime.set_timeout(close_leftovers, 300)
 
 
 def unwatch_theme() -> None:
@@ -1217,6 +1236,17 @@ class AcpListener(sublime_plugin.EventListener):
             if p and p.view == view:
                 p.place_hint()
 
+
+    def on_pre_close_project(self, window):
+        # Quick Switch Project: the panel belongs to the project being left.
+        # Closed now, it is not saved with that workspace either.
+        close_acp_views(window)
+
+    def on_load_project(self, window):
+        sublime.set_timeout(lambda: close_leftovers(window), 300)
+
+    def on_pre_close_window(self, window):
+        close_acp_views(window)
 
     def on_post_save(self, view):
         """The MCP servers' file saved: the MCP page shows it at once."""
