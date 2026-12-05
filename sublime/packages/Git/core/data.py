@@ -38,7 +38,12 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
     if len(head) != 40:
         head = ""
 
-    out = r.run("log", "--branches", "--remotes", "--tags", "HEAD", "--date-order", "-n", str(LIMIT),
+    branches = read_refs(r)
+    # The branch the history is limited to (the branch list, per repository).
+    want = (window.settings().get("git_tab.filters") or {}).get(repo, "")
+    picked = want if any(ref == want for _, ref, _ in branches) else ""
+    which = [picked] if picked else ["--branches", "--remotes", "--tags", "HEAD"]
+    out = r.run("log", *which, "--date-order", "-n", str(LIMIT),
                 "--format=%H" + SEP + "%P" + SEP + "%an" + SEP + "%ar" + SEP + "%D" + SEP + "%s" + SEP + "%b" + END)
     commits: List[Commit] = []
     for record in out.split(END):
@@ -69,7 +74,25 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
         return files_of(r, h)
 
     return Data(branch, upstream, staged, changes, commits, head if head in known else "", load_files, repo,
-                stashes(r))
+                stashes(r), branches, picked)
+
+
+def read_refs(r: Reader) -> Tuple[Tuple[str, str, bool], ...]:
+    """Local branches, remote branches and tags, each newest first; the one
+    checked out marked."""
+    out = r.run("for-each-ref", "--sort=-committerdate", "--format=%(refname)\t%(HEAD)",
+                "refs/heads", "refs/remotes", "refs/tags")
+    found = {"local": [], "remote": [], "tag": []}
+    for line in out.splitlines():
+        ref, _, head = line.partition("\t")
+        if ref.startswith("refs/heads/"):
+            found["local"].append(("local", ref, head.strip() == "*"))
+        elif ref.startswith("refs/remotes/") and not ref.endswith("/HEAD"):
+            found["remote"].append(("remote", ref, False))
+        elif ref.startswith("refs/tags/"):
+            found["tag"].append(("tag", ref, False))
+    found["local"].sort(key=lambda b: not b[2])     # the one checked out first
+    return tuple(found["local"] + found["remote"] + found["tag"])
 
 
 STASH_SUBJECT = re.compile(r"^(?:WIP on|On) ([^:]+): (.*)$", re.S)

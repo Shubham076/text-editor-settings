@@ -1,9 +1,11 @@
 # Git
 
-rhun's Git tab in Sublime Text: the history with its graph, a panel with the
+rhun's Git tab in Sublime Text: the history, a panel with the
 changes, and a Changes tab to stage, unstage and restore files and blocks.
 
 - **Git: Open History**: the history on the left, the panel on the right.
+  The panel's Branches tab (All branches, local, remote and tags) limits
+  the history to one branch on a click, remembered per repository.
   "Uncommitted changes" shows what is staged and what is not; a commit shows
   its files.  Clicking a file opens it in the Changes tab.
 - **History | Stashes**, the switch above the history: Stashes lists the

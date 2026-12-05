@@ -1,6 +1,7 @@
 """
 The Git tab, as rhun has it: the history on the left, each commit a row with
-its piece of the graph, its subject, author and age; on the right a panel
+its piece of the graph, its subject, author and age (the panel's Branches tab
+limits it to one branch); on the right a panel
 with the branch, Commit, Pull, Push, Fetch, Reset All Changes and the
 changed files.  Selecting "Uncommitted changes" shows that panel; selecting a
 commit shows the commit.  A file opens its changes in the Changes tab
@@ -46,7 +47,6 @@ GRAPH = 73.0            # where a row's text starts
 LINE_W = 2.0            # a lane's line
 DOT = 4.6               # a commit's dot, radius
 RING = 4.1              # the uncommitted changes' ring, radius
-RING_W = 1.8
 PANEL_SHARE = 0.4       # of the window's width
 PAD_L, PAD_R = 16.0, 12.5
 ICON = 14.0             # icons in the panel
@@ -88,6 +88,8 @@ class Data(NamedTuple):
     load_files: Optional[object] = None # commit -> files, when not in the commit
     repo: str = ""
     stashes: Tuple[Commit, ...] = ()    # data.stashes: a stash as a commit
+    branches: Tuple[Tuple[str, str, bool], ...] = ()   # (local/remote/tag, full ref, checked out)
+    filter: str = ""                    # the full ref the history is limited to, or every branch
 
 
 def graph(commits: List[Commit], mid: float = 0.5, bg: str = "#ffffff") -> List[Tuple[tuple, ...]]:
@@ -142,6 +144,13 @@ def graph(commits: List[Commit], mid: float = 0.5, bg: str = "#ffffff") -> List[
 
 def lane_color(i: int) -> str:
     return LANES[i % len(LANES)]
+
+
+def short_ref(ref: str) -> str:
+    for prefix in ("refs/heads/", "refs/remotes/", "refs/tags/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
 
 
 # The color scheme and the views
@@ -436,7 +445,10 @@ class Controller:
         self.commits = self._rows(data)
         self.files: Dict[str, tuple] = {}
         self.col = Colors(history)
-        self.shapes = graph(self.commits)
+        self.shapes: List[Tuple[tuple, ...]] = []
+        self.images: Dict[int, str] = {}
+        self.opened: set = set()        # the folded groups of the branch list opened
+        self.panel_mode = "changes"     # or "branches": the panel's tab
         self.selected = 0
         self.hovered = -1
         self.widths = (0, 0)
@@ -444,7 +456,6 @@ class Controller:
         self.panel_phantoms = sublime.PhantomSet(panel, "git_tab_panel")
         self.links: Dict[str, callable] = {}
         self.drawing = False
-        self.images: Dict[int, str] = {}
         self.panel_fill = 0
 
     def _rows(self, data: Data) -> List[Commit]:
@@ -509,6 +520,7 @@ class Controller:
     def draw(self) -> None:
         self.col = Colors(self.history)
         self.drawn_bg = self.col.bg
+        self.widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
         v = self.history
         pad = v.settings().get("git_tab.pad", 0) or 0
         line = v.line_height() or 1
@@ -520,29 +532,30 @@ class Controller:
                            for c in self.commits]
         else:
             self.shapes = graph(self.commits, mid, self.col.bg)
-        self.widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
         self.draw_history()
         self.draw_panel()
 
     # The history
     #
     # Each line of the buffer is one blank.  Before it, a phantom with the
-    # row's piece of the graph; after it, a phantom link with the row itself
-    # (chips, subject, author, age), so the pointer over a row is the hand and
-    # the row paints its own tint, the line's padding included.  The buffer
-    # keeps no selection, so no caret shows: the keys move the selected row.
+    # row's piece of the graph; after it, a phantom link
+    # with the row itself (chips, subject, author, age), so the pointer over a
+    # row is the hand and the row paints its own tint, the line's padding
+    # included.  The buffer keeps no selection, so no caret shows: the keys
+    # move the selected row.
 
     def draw_history(self) -> None:
         v = self.history
+        lines = len(self.commits) + TOP
         self.drawing = True
         try:
             v.set_read_only(False)
-            v.run_command("git_tab_replace", {"text": "\n".join(" " for _ in range(len(self.commits) + TOP))})
+            v.run_command("git_tab_replace", {"text": "\n".join(" " for _ in range(lines))})
             v.set_read_only(True)
             v.sel().clear()
         finally:
             self.drawing = False
-        self.images: Dict[int, str] = {}
+        self.images = {}
         self._layout_columns()
         first, last = self._visible_rows()
         self._make_images(range(max(0, first - 5), min(len(self.commits), last + 10)))
@@ -570,6 +583,28 @@ class Controller:
             date_w = 0
             subject_w = cols - 1
         self.cols = (max(4, subject_w), author_w, date_w)
+
+    # The branch list: All, the local branches, remote branches and tags
+    # (the last two folded until opened).  A click shows that branch's
+    # history only (data.read_repo reads the filter), remembered per repository.
+
+    def _side_items(self) -> List[Tuple[str, str, str, bool]]:
+        """(kind, href, label, current): kind all, head or ref."""
+        groups = {"local": [], "remote": [], "tag": []}
+        for kind, ref, head in self.data.branches:
+            groups[kind].append((ref, head))
+        out = [("all", "all", "All branches", False)]
+        for kind, title in (("local", "LOCAL"), ("remote", "REMOTE"), ("tag", "TAGS")):
+            refs = groups[kind]
+            if not refs:
+                continue
+            opened = kind == "local" or kind in self.opened or any(r == self.data.filter for r, _ in refs)
+            arrow = "" if kind == "local" else (" ▾" if opened else " ▸")
+            out.append(("head", "toggle:" + kind, "{} {}{}".format(title, len(refs), arrow), False))
+            if opened:
+                for ref, head in refs:
+                    out.append(("ref", "ref:" + ref, short_ref(ref), head))
+        return out
 
     def _visible_rows(self) -> Tuple[int, int]:
         v = self.history
@@ -604,6 +639,26 @@ class Controller:
             sublime.set_timeout(lambda: generation == self.generation and self._phantoms())
         if todo:
             sublime.set_timeout_async(work, 30)
+
+    def _side_click(self, href: str) -> None:
+        if href.startswith("toggle:"):
+            kind = href.split(":", 1)[1]
+            if kind != "local":
+                self.opened ^= {kind}
+                self.draw()
+            return
+        ref = "" if href == "all" else href.split(":", 1)[1]
+        if ref == self.data.filter:
+            return
+        ws = self.window.settings()
+        filters = dict(ws.get("git_tab.filters") or {})
+        if ref:
+            filters[self.data.repo] = ref
+        else:
+            filters.pop(self.data.repo, None)
+        ws.set("git_tab.filters", filters)
+        repo = self.data.repo
+        sublime.set_timeout_async(lambda: actions.refresh(self.window, repo))
 
     def _row_html(self, i: int) -> str:
         c = self.commits[i]
@@ -640,16 +695,15 @@ class Controller:
         ).format(i=i, w=self.row_px, pt=pad // 2, pb=pad - pad // 2,
                  bg=" background-color: {};".format(bg) if bg else "", inner=inner)
 
+
     def _phantoms(self) -> None:
         v = self.history
+        out = [sublime.Phantom(sublime.Region(0), self._switch_html(), sublime.LAYOUT_INLINE, self.set_mode)]
         w, h = self.graph_px, int(round(v.line_height()))
         blank = drawn.graph_row(w * 2, h * 2, 1, 1, 1, 1, (), None)
-        out = [sublime.Phantom(sublime.Region(0), self._switch_html(), sublime.LAYOUT_INLINE,
-                               lambda href: self.set_mode(href))]
         for i in range(len(self.commits)):
-            uri = self.images.get(i, blank)
             graph_html = ('<body style="margin: 0; padding: 0; background-color: transparent;"><a href="{}" style="text-decoration: none;">'
-                          '<img src="{}" width="{}" height="{}"></a></body>').format(i, uri, w, h)
+                          '<img src="{}" width="{}" height="{}"></a></body>').format(i, self.images.get(i, blank), w, h)
             out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 0)), graph_html, sublime.LAYOUT_INLINE,
                                        lambda href: self.select(int(href))))
             out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 1)), self._row_html(i), sublime.LAYOUT_INLINE,
@@ -657,27 +711,34 @@ class Controller:
         self.history_phantoms.update(out)
         sublime.set_timeout(self._left_edge, 0)
 
+    def tabs(self, view: sublime.View, items: List[Tuple[str, str]], active: str, link) -> str:
+        """Underlined tabs: the active one's label and its thick underline in
+        the scheme's accent, the others in the text color over a thin track.
+        `link(key)` gives each tab's href."""
+        col = self.col
+        k = self.k
+        out = []
+        for key, label in items:
+            on = key == active
+            out.append(
+                '<a href="{h}" style="text-decoration: none; color: {c}; padding: 0 {ph}px {pb}px {ph}px;'
+                ' border-bottom: {bw}px solid {bc};">{l}</a>'.format(
+                    h=link(key), c=col.accent if on else col.fg, ph=px(12 * k), pb=px(5 * k),
+                    bw=max(2, px(3 * k)), bc=col.accent if on else col.track, l=label))
+        return "".join(out)
+
     def _switch_html(self) -> str:
-        """History | Stashes n, a segmented switch on the first line."""
+        """History | Stashes on the first line."""
         col = self.col
         k = self.k
         pad = self.history.settings().get("git_tab.pad", 0) or 0
         n = len(self.data.stashes)
-        parts = []
-        for i, (mode, label) in enumerate((("history", "History"), ("stashes", "Stashes"))):
-            on = mode == self.mode
-            count = ('&nbsp;<span style="color: {};">{}</span>'.format(col.muted, n)
-                     if mode == "stashes" and n else "")
-            r = px(RADIUS * k)
-            radius = "{0}px 0 0 {0}px".format(r) if i == 0 else "0 {0}px {0}px 0".format(r)
-            parts.append(
-                '<a href="{m}" style="text-decoration: none; color: {c}; background-color: {bg};'
-                ' border: 1px solid {b}; border-radius: {rad}; padding: {pv}px {ph}px;">{l}{n}</a>'.format(
-                    m=mode, c=col.fg if on else col.muted, bg=col.active if on else col.bg, b=col.border,
-                    rad=radius, pv=px(2 * k), ph=px(10 * k), l=label, n=count))
+        stashes = "Stashes" + ('&nbsp;<span style="color: {};">{}</span>'.format(col.muted, n) if n else "")
+        html = self.tabs(self.history, [("history", "History"), ("stashes", stashes)], self.mode, lambda key: key)
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.history) + '">'
-                '<div style="padding: {pt}px 0 {pb}px {pl}px;">{p}</div></body>').format(
-                    pt=pad // 2 + px(4 * k), pb=pad - pad // 2 + px(4 * k), pl=px(8 * k), p="".join(parts))
+                '<div style="padding: {pt}px 0 {pb}px {pl}px;">{t}</div></body>').format(
+                    pt=pad // 2 + px(8 * k), pb=pad - pad // 2 + px(12 * k), pl=px(4 * k), t=html)
+
 
     def _left_edge(self) -> None:
         """The rows fit the view: never leave it scrolled sideways."""
@@ -685,6 +746,8 @@ class Controller:
         x, y = v.viewport_position()
         if x:
             v.set_viewport_position((0, y), False)
+
+    @staticmethod
 
     @staticmethod
     def _sized(shape: tuple, k: float) -> tuple:
@@ -701,6 +764,7 @@ class Controller:
         old = self.selected
         self.selected = row
         self.hovered = -1
+        self.panel_mode = "changes"
         for i in (old, row):
             self.images[i] = self._image(i)
         self._phantoms()
@@ -711,6 +775,7 @@ class Controller:
         self.select(self.selected + delta)
 
     def hover(self, row: int) -> None:
+        row = row if 0 <= row < len(self.commits) else -1
         if row != self.hovered:
             old = self.hovered
             self.hovered = row
@@ -737,8 +802,21 @@ class Controller:
         width = self.widths[1] or 400
         cw = max(px(220 * k), width - px((PAD_L + PAD_R) * k))
         c = self.commits[self.selected]
-        inner = (self._scm(k, cw) if c.hash == UNCOMMITTED
-                 else self._stash(c, k, cw) if self.mode == "stashes" else self._commit(c, k, cw))
+        if self.mode == "stashes":
+            inner = self._stash(c, k, cw)
+        else:
+            first = "Changes" if c.hash == UNCOMMITTED else "Commit"
+            n = sum(1 for b in self.data.branches if b[0] == "local")
+            branches = "Branches" + ('&nbsp;<span style="color: {};">{}</span>'.format(self.col.muted, n) if n else "")
+            tabs = self.tabs(self.panel, [("changes", first), ("branches", branches)], self.panel_mode,
+                             lambda key: self.href(lambda key=key: self._panel_tab(key)))
+            lh = self._lh()
+            inner = self.gap_px(14 * k - lh / 4) + "<div>{}</div>".format(tabs)
+            if self.panel_mode == "branches":
+                inner += self._branches(k, cw)
+            else:
+                body = self._scm(k, cw) if c.hash == UNCOMMITTED else self._commit(c, k, cw)
+                inner += body
         # Sublime dims a group that is not focused, and the panel seldom is;
         # a phantom is not dimmed, so the panel paints the editor's background
         # itself, down to the bottom of the view (fill: measured below).
@@ -748,6 +826,41 @@ class Controller:
                                   fill=self.gap_px(self.panel_fill) if self.panel_fill > 0 else "")
         self.panel_phantoms.update([sublime.Phantom(sublime.Region(0), html, sublime.LAYOUT_INLINE, self._navigate)])
         sublime.set_timeout(self._fill_panel, 40)
+
+    def _panel_tab(self, key: str) -> None:
+        if key != self.panel_mode:
+            self.panel_mode = key
+            self.draw_panel()
+
+    def _branches(self, k: float, cw: int) -> str:
+        """The branch list: a click limits the history to that branch."""
+        col = self.col
+        em = self.history.em_width() or CHAR
+        out = [self.gap_px(14 * k)]
+        room = int(cw / em) - 4
+        for kind, href, label, current in self._side_items():
+            if kind == "head":
+                fold = href != "toggle:local"
+                text = '<span style="color: {};">{}</span>'.format(col.muted, nb(label))
+                if fold:
+                    text = '<a href="{}" style="text-decoration: none;">{}</a>'.format(
+                        self.href(lambda h=href: self._side_click(h)), text)
+                out.append(self.gap_px(10 * k))
+                out.append(self.file_row(text))
+                continue
+            on = (href == "all" and not self.data.filter) or href == "ref:" + self.data.filter
+            mark = ('<span style="color: {};">●</span>&nbsp;'.format(col.green) if current
+                    else "&nbsp;&nbsp;" if kind == "ref" else "")
+            p = self.row_pad()
+            title = ' title="{}"'.format(escape(label, quote=True)) if kind == "ref" else ""
+            out.append(
+                '<a href="{h}"{t} style="display: block; width: {w}px; text-decoration: none; color: {c};'
+                ' padding: {p}px 0 {p}px {pl}px; border-radius: {r}px;{bg}">{m}{l}</a>'.format(w=cw - px(8 * k),
+                    h=self.href(lambda h=href: self._side_click(h)), t=title, c=col.accent if on else col.fg, p=p,
+                    pl=px(8 * k), r=px(RADIUS * k), bg=" background-color: {};".format(col.active) if on else "",
+                    m=mark, l=nb(fit(label, room))))
+        out.append(self.gap_px(30 * k))
+        return "".join(out)
 
     def _fill_panel(self) -> None:
         v = self.panel
@@ -1040,6 +1153,10 @@ class Colors:
         accent = drawn.hex_rgb(theme_palette(view)["purple"])
         self.selected = hexc(mixc(accent, bg, SELECTED_RGBA[1]))
         self.file_header = hexc(mixc(accent, bg, 0.10))
+        # Tabs: the active label and underline in the accent, readable on the
+        # page; the others over a thin track.
+        self.accent = hexc(strong(accent, bg, 4.6))
+        self.track = hexc(mixc(fg, bg, 0.10))
         # A solid accent button: white text, the fill darkened until it reads.
         self.on_primary = "#ffffff"
         self.primary = hexc(strong(accent, (255, 255, 255), 4.5))
