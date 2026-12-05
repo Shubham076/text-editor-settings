@@ -480,7 +480,7 @@ def header(agent: str, cwd: str, c: Colors, m: Metrics) -> str:
 
 
 def chips(thread: Dict, c: Colors, m: Metrics) -> str:
-    """Over the input box: the model and mode pickers, the context chips and
+    """Over the input box: ‹ and +, the model and mode pickers, the context chips and
     the context's share, in rows laid out here (minihtml lets wrapped chip
     fills run together).  Grey fills that stand clear of the page."""
     size = 11.5
@@ -490,7 +490,11 @@ def chips(thread: Dict, c: Colors, m: Metrics) -> str:
 
     def width(text: str) -> float:
         return len(text) * size * m.k * 0.56 + 2 * m.px(9) + m.px(6)
-    items = []
+    # ‹ (the thread list) and + (a new thread) first: they stay next to the
+    # box however long the thread is.
+    items = [(pill.format(href="threads", label="‹", **dict(common, px=m.px(8))), width("‹")),
+             (pill.format(href="new", label="+", **dict(common, px=m.px(8))), width("+"))]
+
     def name_of(key: str, choices) -> str:
         return next((n for k, n, _ in choices or [] if k == key), key or "")
     model = name_of(thread.get("model"), thread.get("models"))
@@ -533,20 +537,16 @@ def sys_room(m: Metrics, width: float, size: float) -> int:
 
 
 def chat_header(title: str, agent: str, c: Colors, m: Metrics, conn: Optional[str] = "ready") -> str:
-    """‹ to the thread list, the thread's name (click: rename it), then on
-    the right + (a new thread) and the agent with its connection dot."""
-    button = ('<a href="{}" style="background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
-              'text-decoration: none;">{}</a>')
-    back = button.format("threads", c.button, c.on_button, m.px(2), m.px(8), m.px(4), "‹")
-    plus = button.format("new", c.button, c.on_button, m.px(2), m.px(8), m.px(4), "+")
-    right_text = "+   ◆ " + agent + "  ●"
-    rw = right_w(m, len(right_text), 13) + m.px(16)
-    name = fit(title, room(m, m.W - rw - m.px(40), 0, 13))
-    left = '{}{}<a href="rename" style="color: {}; text-decoration: none;">{}</a>'.format(
-        back, nb("  "), c.text, nb(name))
+    """The thread's name (click: rename it), and the agent with its
+    connection dot on the right.  ‹ and + are in the row over the box (a
+    long thread scrolls the header away)."""
+    right_text = "◆ " + agent + "  ●"
+    rw = right_w(m, len(right_text), 13) + m.px(8)
+    name = fit(title, room(m, m.W - rw - m.px(16), 0, 13))
+    left = '<a href="rename" style="color: {}; text-decoration: none;">{}</a>'.format(c.text, nb(name))
     dot = {"connecting": c.on_warn, "busy": c.accent, "failed": c.red, None: c.muted}.get(conn, c.green)
-    right = '{}{}<span style="color: {};">{}</span>{}<span style="color: {};">●</span>'.format(
-        plus, nb("   "), c.accent, nb("◆ " + agent), nb("  "), dot)
+    right = '<span style="color: {};">{}</span>{}<span style="color: {};">●</span>'.format(
+        c.accent, nb("◆ " + agent), nb("  "), dot)
     return '<div style="{} font-size: {}px; color: {}; width: {}px; padding-bottom: {}px; border-bottom: 1px solid {};">{}</div>'.format(
         m.mono, m.px(13), c.muted, m.W, m.px(14), c.rule,
         cell(m.W - rw, left) + cell(rw, right, "right"))
