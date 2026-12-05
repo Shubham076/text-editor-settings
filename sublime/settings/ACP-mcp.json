@@ -1,0 +1,12 @@
+// Your MCP servers for the ACP panel, given to every new session.
+// stdio:    "name": {"command": "npx", "args": ["-y", "..."], "env": {"KEY": "value"}}
+// http/sse: "name": {"type": "http", "url": "https://...", "headers": {"Authorization": "Bearer ..."}}
+// "enabled": false keeps a server but leaves it out.  Save the file and the panel picks it up.
+{
+    "mcpServers": {
+        "deepwiki": {
+            "command": "npx",
+            "args": ["-y", "mcp-remote", "https://mcp.deepwiki.com/mcp"]
+        }
+    }
+}

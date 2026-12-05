@@ -1,0 +1,23 @@
+%YAML 1.2
+---
+# The ACP panel's buffer.  Line 1 is empty (the phantom's anchor); every line
+# after it is the composer, scoped meta.acp.composer through its newline, so
+# the scheme copy (core/scheme.py) fills it as an input box.  @mentions and
+# /commands stand out inside it.
+name: ACP Composer
+scope: text.acp
+hidden: true
+contexts:
+  main:
+    - match: '^\n'
+      set: composer
+    - match: '(?=.)'
+      set: composer
+
+  composer:
+    - meta_content_scope: meta.acp.composer
+    - match: '^\s*(/[\w-]+)'
+      captures:
+        1: keyword.control.acp.command
+    - match: '@[^\s]+'
+      scope: support.function.acp.mention

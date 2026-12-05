@@ -1,0 +1,120 @@
+# ACP
+
+A chat panel for agents that speak the [Agent Client Protocol](https://agentclientprotocol.com),
+built to the mock "ACP chat window for Sublime".
+
+Five agents are supported, picked per thread when you start one: **Claude**, **Codex**,
+**Copilot**, **OpenCode** and **Local** (any server with the OpenAI API). The model picker
+lists the thread's agent's models.
+
+| Keys | Command | What it does |
+| :--- | :--- | :--- |
+| `ctrl+\` | `acp_toggle_panel` | The panel open in a column on the right, or closed (the layout comes back) |
+| `ctrl+shift+\` | `acp_add_selection` | Each selection of the file in front (or the whole file) as a chip over the composer |
+| `super+shift+k` (your keymap) | `acp_add_selection` | The same, when the panel is open in the window (context `acp.panel_open`); Terminus otherwise |
+| `alt+t` | `acp_toggle_threads` | The panel's thread list, or back to the chat |
+| `enter` / `shift+enter` | `acp_send` / newline | In the panel |
+| `super+.` | `acp_stop` | Stop the reply that is streaming |
+| `↑` `↓` `enter` `⌘⌫` `esc` | `acp_threads_key` | In the thread list: move, open, delete, back (each row also has a trash icon) |
+
+## Agents and the protocol
+
+| Agent | Started with (`ACP.sublime-settings` → `providers`) |
+| :--- | :--- |
+| Claude | `npx -y @agentclientprotocol/claude-agent-acp` |
+| Codex | `npx -y @agentclientprotocol/codex-acp` |
+| Copilot | `copilot --acp` |
+| OpenCode | `opencode acp` |
+| Local | no process: the OpenAI API at `base_url` (`/chat/completions`, streamed); chat only, no tools |
+
+`core/acp.py` runs each agent as one process (shared by all its threads, one ACP session a
+thread), JSON-RPC 2.0 one message a line over stdio: `initialize` (protocol 1, the client
+offers `fs.readTextFile` and `fs.writeTextFile`, no terminal), `session/new`,
+`session/prompt`, `session/cancel` (`super+.`), `session/set_mode`, `session/set_model` or
+`session/set_config_option` for the model, `authenticate` when the agent asks for a sign-in.
+Agents get your login shell's environment (so `npx` from nvm is found).
+
+`core/session.py` turns `session/update` into the thread: text and thinking stream in,
+tool calls become cards that update in place (a diff shows its lines, "open diff" opens a
+unified diff), plans become a checklist, the agent's `/commands` fill the `/` completions,
+its modes and models fill the chips. It answers the agent's requests:
+`session/request_permission` becomes a card with the agent's own options, and
+`fs/read_text_file` reads an open buffer before the disk (unsaved edits included);
+`fs/write_text_file` writes the file and reloads it if it is open and unmodified.
+Context chips go out as embedded resources (a selection) or resource links (a file).
+
+While the panel waits (an agent starting, a reply not yet streaming, a tool running) the
+line under the box is a spinner saying what it waits for; only that small phantom redraws,
+ten times a second. A permission card waiting on you stops it.
+
+## Sublime's tools, and your MCP servers
+
+Each session gets an MCP server named `sublime` (`core/tools.py`), running inside Sublime on
+127.0.0.1 with a random port and token. Agents start it as a stdio server,
+`bin/mcp_bridge.py`, which forwards each line to Sublime: stdio is the MCP transport every
+ACP agent must support. Its tools read Sublime's state on the main thread:
+
+| Tool | What it gives the agent |
+| :--- | :--- |
+| `find_symbol` / `find_references` | Definitions and uses from Sublime's symbol index, instantly |
+| `file_symbols` | An open file's outline with line numbers |
+| `open_files` | The open files, which are unsaved, which is in front |
+| `selection` | Your selections and cursor line in the file in front |
+| `buffer_text` | A file as it is in its buffer, unsaved edits included |
+| `project_folders` | The window's folders and project file |
+| `open_file` | Opens a file at a line, to show you something |
+
+**View MCP Servers** in the thread list's header opens the MCP servers page: Sublime's built-in tools, then
+yours, each with a toggle switch (click it to turn the server on or off), Edit and Delete
+(‹ goes back). The switch is a picture the panel draws (`core/drawn.py`: a rounded track,
+a knob with a soft shadow, in the scheme's blue and grey), since minihtml's CSS has no
+shadows; it is drawn about text height because minihtml stands pictures on the baseline. Your servers live in one file, `ACP-mcp.json`, next to your user `ACP.sublime-settings`
+(in this repo: `sublime/settings/ACP-mcp.json`), in the `{"mcpServers": {name: {...}}}` shape
+other tools use. **Edit** opens it with the cursor on that server, **+ Add** adds a new
+server (off until edited; into the open tab if the file is open), and saving the file
+redraws the page. While the file has unsaved changes the page won't write it (the switch
+and delete say so), so neither overwrites the other. `↑↓` move, `⏎` turns the selected
+server on or off, `⌘⌫` deletes it (after asking), `esc` goes back. Rows have Edit and Delete buttons; the thread list uses a trash icon.
+
+A server is stdio `{"command", "args", "env"}` or `{"type": "http" | "sse", "url", "headers"}`;
+HTTP and SSE go only to agents that support them. A project can add more in its settings as
+`"acp_mcp_servers"` (a list, each with a `"name"`). `"sublime_tools": false` leaves Sublime's tools out. Local gets no MCP servers.
+
+Every message to and from the agents is in `ACP.log` in Sublime's cache folder
+(`~/Library/Caches/Sublime Text/ACP.log`), with each agent's stderr; `"log": false` stops it.
+
+## The thread list
+
+`alt+t` (or the `‹` and the thread's name in the chat header) turns the panel into its
+thread list: a phantom with the threads grouped Pinned, Today, Yesterday, Earlier, the
+selected one on a grey band. The input box becomes its search: typing filters by title and
+last message. `enter` opens the selected thread, or starts a new one named after the search
+when nothing matches. **+ New** asks which of the five agents the thread is for.
+"ACP: Threads (Quick Panel)" is the same list in Sublime's quick panel.
+
+## How the panel is built
+
+One buffer per window:
+
+- **Line 1** is empty: the top padding, and the anchor of one `LAYOUT_BLOCK` phantom that
+  draws the header, the thread, and the chips just above the input box.
+- **Line 2 to the end** is the input box: an empty line, the composer, an empty line. The
+  syntax scopes it `meta.acp.composer` through each newline, and a copy of your color
+  scheme (`Packages/User/ACP/Generated`, never your scheme itself) gives that scope a grey
+  fill, which runs to the view's edge. The box is drawn by that fill alone: phantoms stop
+  ~9px short of the scrollbar, so phantom pieces would not line up with it.
+- The composer is plain text, so cursors, undo, vim keys and completions all work. `@`
+  completes files (and "browse files…"), `/` at a line start completes the agent's
+  commands. The empty lines around it are guarded.
+- A second phantom after the box holds the key hints.
+
+Every picker is Sublime's own: the model and mode chips open a quick panel, threads too.
+
+Every button is grey. Colors come from the color scheme (`core/colors.py`: each mock color as a mix of the
+scheme's text, or one of its accents, into its background). The panel redraws when the
+scheme, theme, font or width changes (a Preferences listener plus a 500 ms check).
+Sizes are the mock's px at 13px scaled to the editor's font size; the column is centred
+up to the mock's 760px, by setting the view's `margin`.
+
+Saving `acp.py` reloads the package; an open panel is picked up again with fresh dummy
+threads.

@@ -1,0 +1,11 @@
+[
+    {"caption": "ACP: Toggle Panel", "command": "acp_toggle_panel"},
+    {"caption": "ACP: Add Selection to Context", "command": "acp_add_selection"},
+    {"caption": "ACP: Threads", "command": "acp_toggle_threads"},
+    {"caption": "ACP: Threads (Quick Panel)", "command": "acp_threads"},
+    {"caption": "ACP: New Thread", "command": "acp_new_thread"},
+    {"caption": "ACP: Rename Thread", "command": "acp_rename_thread"},
+    {"caption": "ACP: Add MCP Server", "command": "acp_mcp_edit"},
+    {"caption": "ACP: Choose Model", "command": "acp_pick", "args": {"what": "model"}},
+    {"caption": "ACP: Choose Mode", "command": "acp_pick", "args": {"what": "mode"}}
+]

@@ -1,0 +1,42 @@
+{
+    // The agent a new thread uses when none is picked: claude, codex, copilot, opencode, local.
+    "default_provider": "claude",
+
+    // How each agent is started.  Claude and Codex run Zed's ACP adapters
+    // through npx (downloaded on first use); Copilot and OpenCode speak ACP
+    // themselves.  "env" adds variables for that agent only.
+    "providers": {
+        "claude": {"command": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"], "env": {}},
+        "codex": {"command": ["npx", "-y", "@agentclientprotocol/codex-acp"], "env": {}},
+        "copilot": {"command": ["copilot", "--acp"], "env": {}},
+        "opencode": {"command": ["opencode", "acp"], "env": {}},
+
+        // Any server with the OpenAI API (Ollama, LM Studio, llama.cpp, vLLM...).
+        // Chat only: it has no tools.
+        "local": {"base_url": "http://localhost:11434/v1", "api_key": "", "model": ""}
+    },
+
+    // Sublime's own tools for the agents (an MCP server inside Sublime):
+    // find_symbol and find_references from Sublime's index, file_symbols,
+    // open_files, selection, buffer_text (unsaved edits included),
+    // project_folders, open_file.  Not for Local, which has no tools.
+    "sublime_tools": true,
+    // The python3 that runs the tools' bridge script (bin/mcp_bridge.py).
+    "python": "python3",
+
+    // Your own MCP servers live in their own file, ACP-mcp.json, next to your
+    // user ACP.sublime-settings: open it from the panel's MCP page (Edit, + Add)
+    // or "ACP: Add MCP Server".  A project can add more in its settings as
+    // "acp_mcp_servers" (a list of {"name", "command", "args", "env"} or
+    // {"name", "type": "http", "url", "headers"}).
+
+    // Variables added for every agent.  Agents also get your login shell's
+    // environment (PATH with nvm, Homebrew, ~/.local/bin).
+    "env": {},
+
+    // Every message to and from the agents, in ACP.log in Sublime's cache folder.
+    "log": true,
+
+    // The made-up threads the UI was built with.
+    "demo_threads": false
+}

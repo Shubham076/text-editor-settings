@@ -434,5 +434,8 @@
     // { "keys": ["super+."], "command": "send_selection_context", "args": { "target": "clipboard", "format": "mention" } },
     // { "keys": ["super+shift+."], "command": "send_selection_context","args": { "target": "clipboard", "format": "snippet" } },
     { "keys": ["super+shift+c"], "command": "send_selection_context", "args": {"target": "clipboard", "format": "mention"} },
-    { "keys": ["super+shift+k"], "command": "send_selection_context", "args": {"target": "terminus", "format": "mention" } }
+    { "keys": ["super+shift+k"], "command": "send_selection_context", "args": {"target": "terminus", "format": "mention" } },
+    // The same key adds the selection to the ACP panel's context when the panel is open in this window
+    // (after the Terminus binding, so it wins there).
+    { "keys": ["super+shift+k"], "command": "acp_add_selection", "context": [{"key": "acp.panel_open"}] }
 ]

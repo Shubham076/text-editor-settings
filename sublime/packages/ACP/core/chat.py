@@ -1,0 +1,1247 @@
+"""
+The ACP panel: one buffer per window, in a column of its own on the right.
+
+    line 1          empty: the top padding, and the anchor of the phantom
+                    that draws the header and the thread
+    line 2          empty: the input box's top
+    line 3 …        the composer: plain text you type, with real cursors,
+                    undo, completions and your key bindings
+    the last line   empty: the input box's foot; the key hints under it
+
+Lines 2 to the last are the input box: the syntax scopes them
+meta.acp.composer through their newlines, and the scheme copy fills that
+scope to the view's edge.  The box is all fill: a phantom stops ~9px short
+of the scrollbar, and the fill does not paint behind an inline phantom (which
+also sits on the baseline), so phantom pieces could not line up with it.
+The chips sit just above the box, in the thread's phantom.  The thread is never buffer
+text, so typing and the agent's replies never touch each other; the empty
+lines around the composer are guarded.
+"""
+from __future__ import annotations
+import os
+import re
+import time
+from typing import Dict, List, Optional
+
+import sublime
+import sublime_plugin
+
+from . import dummy, render, scheme
+from .session import client
+from . import mcpfile
+from .colors import Colors
+
+SETTING = "acp.chat"
+SYNTAX = "Packages/ACP/ACP Composer.sublime-syntax"
+NAME = "ACP"
+LAYOUT_KEY = "acp.saved_layout"
+PANEL_SHARE = 0.42
+MAX_COL = 760   # the mock's column, px at 13px
+SIDE = 24       # the mock's padding beside the column
+NARROW_SIDE = 14  # beside it when the panel is narrower than the mock
+WATCH_KEY = "acp.theme"
+
+VIEW_SETTINGS = {
+    SETTING: True,
+    "line_numbers": False, "gutter": False, "fold_buttons": False, "draw_indent_guides": False,
+    "word_wrap": True, "wrap_width": 0, "highlight_line": False, "scroll_past_end": False,
+    "rulers": [], "draw_white_space": "none", "spell_check": False, "mini_diff": False,
+    "show_definitions": False, "match_brackets": False, "match_selection": False,
+    "draw_centered": False, "auto_indent": False, "tab_completion": False, "repl": True,
+    "auto_complete": True, "auto_complete_selector": "text.acp",
+    "auto_complete_triggers": [{"characters": "@/", "selector": "text.acp"}],
+    # Paths stay one word, so @core/chat.py completes as a whole; @ is a
+    # separator, so the word after it is the path alone.
+    "word_separators": "\\()\"':,;<>~!@#$%^&*|+=[]{}`?",
+    "translate_tabs_to_spaces": True, "indent_subsequent_lines": True,
+}
+
+panels: Dict[int, "Panel"] = {}     # window id -> its open panel
+states: Dict[int, Dict] = {}        # window id -> {"threads": [...], "current": i}
+
+
+def state_for(window: sublime.Window) -> Dict:
+    st = states.get(window.id())
+    if st is None:
+        demo = sublime.load_settings("ACP.sublime-settings").get("demo_threads", False)
+        st = states[window.id()] = {"threads": dummy.threads() if demo else [], "current": 0}
+    return st
+
+
+def is_chat(view: Optional[sublime.View]) -> bool:
+    return bool(view and view.is_valid() and view.settings().get(SETTING))
+
+
+# The composer's left padding inside the box: real spaces at the start of
+# each line (the fill starts where the text starts, so only text can pad it).
+# The cursor never goes into them, composer() leaves them out, and wrapped
+# lines keep them (indent_subsequent_lines).
+PAD = "  "
+
+
+class Fuse:
+    """A breaker for the listener's hooks: they edit the view or its
+    selection, which fires them again.  If one fires more than LIMIT times
+    in a second, the hooks switch off for the session and what they saw is
+    written to the package's log, instead of the plugin host spinning (it
+    did once, 2026-12-05)."""
+    LIMIT = 300
+
+    def __init__(self) -> None:
+        self.blown = False
+        self.window_start = 0.0
+        self.count = 0
+
+    def ok(self, view: sublime.View, hook: str) -> bool:
+        if self.blown:
+            return False
+        now = time.time()
+        if now - self.window_start > 1.0:
+            self.window_start, self.count = now, 0
+        self.count += 1
+        if self.count <= self.LIMIT:
+            return True
+        self.blown = True
+        try:
+            path = os.path.join(sublime.cache_path(), "ACP-fuse.log")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("{} {} fired {} times in 1s; text={!r} sel={}\n".format(
+                    time.strftime("%H:%M:%S"), hook, self.count, view.substr(sublime.Region(0, min(view.size(), 400))),
+                    [(r.a, r.b) for r in view.sel()]))
+        except Exception:
+            pass
+        sublime.status_message("ACP: input guards switched off (they looped); see ACP-fuse.log")
+        return False
+
+
+fuse = Fuse()
+
+
+def top_of(view: sublime.View) -> int:
+    """Where the composer starts: after line 1 and the box's top line."""
+    return 2
+
+
+def title_from(text: str, limit: int = 40) -> str:
+    """A thread's name from its first message: the first line with text,
+    @mentions and extra spaces out, cut at a word near `limit` with "…"."""
+    import re
+    line = next((l for l in text.splitlines() if l.strip()), "")
+    line = re.sub(r"@\S+", "", line)
+    line = re.sub(r"\s+", " ", line).strip(" .,:;-")
+    if len(line) <= limit:
+        return line
+    cut = line[:limit + 1].rsplit(" ", 1)[0] if " " in line[:limit + 1] else line[:limit]
+    if len(cut) < limit * 0.6:      # one long word: cut it instead
+        cut = line[:limit]
+    return cut.rstrip(" .,:;-") + "…"
+
+
+def agent_name(t: Dict) -> str:
+    return dummy.provider(t.get("provider", "claude"))[1]
+
+
+def home(path: str) -> str:
+    h = os.path.expanduser("~")
+    return "~" + path[len(h):] if path.startswith(h) else path
+
+
+# The panel ----------------------------------------------------------------
+
+class Panel:
+    def __init__(self, window: sublime.Window, view: sublime.View) -> None:
+        self.window = window
+        self.view = view
+        # Phantoms an earlier load of the package drew under these keys.
+        view.erase_phantoms("acp")
+        view.erase_phantoms("acp.hint")
+        self.phantoms = sublime.PhantomSet(view, "acp")
+        self.hints = sublime.PhantomSet(view, "acp.hint")
+        view.erase_phantoms("acp.chips")
+        self.drawn = None
+        self.gen = 0          # bumps to cancel a running stream or spinner
+        # "chat", or "threads": the thread list, the box searching it.
+        self.mode = "chat"
+        self.query = ""
+        self.sel = 0          # the selected row of the thread list
+        self.frame = 0        # the spinner's frame; spinning while waiting
+        self.spinning = False
+        view.set_name(NAME)   # also renames a panel an earlier version opened
+        panels[window.id()] = self
+        self.tick()
+
+    @property
+    def state(self) -> Dict:
+        return state_for(self.window)
+
+    @property
+    def thread(self) -> Dict:
+        st = self.state
+        if not st["threads"]:
+            key = sublime.load_settings("ACP.sublime-settings").get("default_provider", "claude")
+            # No agent starts here: the first message (or + New) starts it.
+            st["threads"].append(dummy.new_thread(key))
+            st["current"] = 0
+        st["current"] = max(0, min(st["current"], len(st["threads"]) - 1))
+        return st["threads"][st["current"]]
+
+    # Sizes and colors
+
+    def total_width(self) -> float:
+        """The view's whole width: viewport_extent leaves out the margins."""
+        return self.view.viewport_extent()[0] + 2 * (self.view.settings().get("margin") or 0)
+
+    def _key(self):
+        s = self.view.settings()
+        return (self.view.style().get("background"), int(self.total_width()),
+                s.get("font_size"), s.get("font_face"), scheme.current_base(self.window))
+
+    def metrics(self) -> render.Metrics:
+        s = self.view.settings()
+        size = float(s.get("font_size") or 13)
+        k = size / 13.0
+        vw = self.total_width()
+        side = int(round((SIDE if vw >= (MAX_COL + 2 * SIDE) * k else NARROW_SIDE) * k))
+        col = min(vw - 2 * side, MAX_COL * k)
+        # The column centred, as in the mock: the margin both sides of it.
+        margin = max(side, int((vw - col) / 2))
+        if s.get("margin") != margin:
+            s.set("margin", margin)
+        # Fonts: the composer's 13/21 in the mock is the editor's size here.
+        pad = int(round(6 * k))
+        if s.get("line_padding_top") != pad // 2:
+            s.set("line_padding_top", pad // 2)
+            s.set("line_padding_bottom", pad - pad // 2)
+        width = int(vw - 2 * margin) - render.SLACK
+        return render.Metrics(k, width, s.get("font_face") or "", self.view.em_width())
+
+    def cwd(self) -> str:
+        folders = self.window.folders()
+        return home(folders[0]) if folders else "~"
+
+    # Drawing
+
+    def draw(self, scroll: bool = False) -> None:
+        if not self.view.is_valid():
+            return
+        base = scheme.current_base(self.window)
+        if self.view.settings().get("acp.base") != base:
+            self.retheme(base, scroll)
+            return
+        c = Colors(self.view)
+        m = self.metrics()
+        t = self.thread
+        if self.mode == "threads":
+            rows = self.rows()
+            self.sel = max(0, min(self.sel, len(rows) - 1))
+            html = render.threads_page(rows, self.sel, self.query, "acp", c, m)
+            status = "ACP · {} threads".format(len(self.state["threads"]))
+        elif self.mode == "mcp":
+            rows = self.mcp_rows()
+            self.sel = max(0, min(self.sel, len(rows) - 1))
+            html = render.mcp_page(rows, self.sel, self.query, c, m)
+            status = "ACP · MCP servers"
+        else:
+            html = render.page(t, agent_name(t), self.cwd(), c, m)
+            status = "ACP · {}   ·   {}   ·   turn {}".format(
+                agent_name(t), {"connecting": "starting…", "busy": "working…", "failed": "not connected",
+                                "ready": "ready"}.get(t.get("conn"), "idle"), t.get("turn", 0))
+        self.phantoms.update([sublime.Phantom(sublime.Region(0, 0), html, sublime.LAYOUT_BLOCK, self.navigate)])
+        self._c, self._m = c, m
+        self.place_hint()
+        self.view.set_status("acp", status)
+        self.drawn = self._key()
+        if scroll:
+            # The phantom's new height is laid out after this call returns.
+            self.view.show(self.view.size(), True)
+            sublime.set_timeout(lambda: self.view.is_valid() and self.view.show(self.view.size(), True), 60)
+
+    def retheme(self, base: str, scroll: bool = False) -> None:
+        """A new scheme: back to the user's for a moment so its colors can be
+        read, then a copy of it with the input box's fill."""
+        s = self.view.settings()
+        s.erase("color_scheme")
+        s.set("acp.base", base)
+
+        def later() -> None:
+            if not self.view.is_valid():
+                return
+            path = scheme.write_copy(base, Colors(self.view).input_bg)
+            if path:
+                s.set("color_scheme", path)
+            sublime.set_timeout(lambda: self.draw(scroll), 50)
+        sublime.set_timeout(later, 150)
+
+    def place_hint(self) -> None:
+        if not getattr(self, "_c", None):
+            return
+        # Under the box's foot line.
+        end = max(1, self.view.size() - 1)
+        spin = self.waiting_label() if self.mode == "chat" else None
+        spinner = (render.SPIN[self.frame % len(render.SPIN)], spin) if spin else None
+        self.hints.update([sublime.Phantom(sublime.Region(end, end),
+                                           render.hint(self.thread, self._c, self._m, self.mode, spinner),
+                                           sublime.LAYOUT_BLOCK, self.navigate)])
+        if spin and not self.spinning:
+            self.spinning = True
+            sublime.set_timeout(self._spin, 100)
+
+    def waiting_label(self) -> Optional[str]:
+        """What the panel is waiting on, while it waits: shown by the spinner
+        under the box.  Nothing while a permission card waits for you."""
+        t = self.thread
+        conn = t.get("conn")
+        if conn == "connecting":
+            return "Starting {}…".format(agent_name(t))
+        if conn != "busy":
+            return None
+        msgs = t["messages"]
+        if any(m["kind"] == "permission" and not m.get("state") for m in msgs):
+            return None
+        last = msgs[-1] if msgs else {}
+        if last.get("kind") == "tool" and last.get("status") in ("pending", "in_progress"):
+            return "Running: {}".format((last.get("title") or "a tool").splitlines()[0][:60])
+        if last.get("kind") == "agent" and last.get("streaming"):
+            return "Writing…"
+        return "Thinking…"
+
+    def _spin(self) -> None:
+        """The spinner's next frame: only the small hints phantom redraws."""
+        if not self.view.is_valid() or panels.get(self.window.id()) is not self or not getattr(self, "_c", None):
+            self.spinning = False
+            return
+        if not (self.mode == "chat" and self.waiting_label()):
+            self.spinning = False
+            self.place_hint()
+            return
+        self.frame += 1
+        self.place_hint_only()
+        sublime.set_timeout(self._spin, 100)
+
+    def place_hint_only(self) -> None:
+        end = max(1, self.view.size() - 1)
+        spin = self.waiting_label()
+        spinner = (render.SPIN[self.frame % len(render.SPIN)], spin) if spin else None
+        self.hints.update([sublime.Phantom(sublime.Region(end, end),
+                                           render.hint(self.thread, self._c, self._m, self.mode, spinner),
+                                           sublime.LAYOUT_BLOCK, self.navigate)])
+
+    def tick(self) -> None:
+        """Redraw when the scheme, the theme, the font or the width changed:
+        the phantoms carry the colors and sizes they were drawn with."""
+        if not self.view.is_valid() or panels.get(self.window.id()) is not self:
+            return
+        if self._key() != self.drawn:
+            self.draw()
+        sublime.set_timeout(self.tick, 500)
+
+    # The composer
+
+    @property
+    def top(self) -> int:
+        return top_of(self.view)
+
+    def composer(self) -> str:
+        raw = self.view.substr(sublime.Region(self.top, max(self.top, self.view.size() - 2)))
+        return "\n".join(line[len(PAD):] if line.startswith(PAD) else line for line in raw.split("\n"))
+
+    def set_composer(self, text: str) -> None:
+        body = "\n".join(PAD + line for line in text.split("\n"))
+        self.view.run_command("acp_replace", {"text": "\n" * self.top + body + "\n\n"})
+        end = self.view.size() - 2
+        self.view.sel().clear()
+        self.view.sel().add(end)
+        self.place_hint()
+
+    def save_draft(self) -> None:
+        if self.view.is_valid() and self.mode == "chat":
+            self.thread["draft"] = self.composer()
+
+    # The thread list
+
+    def rows(self) -> List[Dict]:
+        """The threads the search lets through, grouped as listed."""
+        q = self.query.lower()
+        out = []
+        for i, t in enumerate(self.state["threads"]):
+            snip = dummy.snippet(t)
+            if q and q not in (t["title"] + " " + snip).lower():
+                continue
+            n = len([m for m in t["messages"] if m["kind"] in ("user", "agent")])
+            out.append({"index": i, "title": t["title"], "when": "current" if i == self.state["current"] else t["when"],
+                        "snippet": snip, "group": dummy.group_of(t),
+                        "meta": "{} · {} · {} msgs".format(agent_name(t), t["model"], n)})
+        order = {g: k for k, g in enumerate(dummy.GROUPS)}
+        out.sort(key=lambda r: order[r["group"]])
+        return out
+
+    def show_threads(self) -> None:
+        self.save_draft()
+        self.gen += 1
+        self.mode = "threads"
+        self.view.settings().set("acp.threads", True)
+        self.query = ""
+        cur = self.state["current"]
+        self.sel = next((n for n, r in enumerate(self.rows()) if r["index"] == cur), 0)
+        self.set_composer("")
+        self.draw(scroll=True)
+
+    def show_chat(self, index: Optional[int] = None) -> None:
+        if index is not None:
+            self.save_draft()
+            self.gen += 1
+            self.state["current"] = index
+        self.mode = "chat"
+        self.view.settings().set("acp.threads", False)
+        self.set_composer(self.thread.get("draft", ""))
+        self.draw(scroll=True)
+
+    def move(self, delta: int) -> None:
+        n = len(self.mcp_rows() if self.mode == "mcp" else self.rows())
+        self.sel = max(0, min(self.sel + delta, n - 1))
+        self.draw()
+
+    def open_selected(self) -> None:
+        rows = self.rows()
+        if rows:
+            self.show_chat(rows[self.sel]["index"])
+        else:
+            # Nothing matches: a new thread named after the search.
+            self.window.run_command("acp_new_thread", {"title": self.query})
+
+    def delete_selected(self) -> None:
+        rows = self.rows()
+        if rows:
+            self.delete_thread(rows[self.sel]["index"])
+
+    def delete_thread(self, i: int) -> None:
+        """The trash icon (or ⌘⌫): a thread with messages asks first; a
+        running turn is stopped."""
+        st = self.state
+        if not 0 <= i < len(st["threads"]):
+            return
+        t = st["threads"][i]
+        if any(m["kind"] == "user" for m in t["messages"]) and not sublime.ok_cancel_dialog(
+                "Delete the thread “{}”?".format(t["title"]), "Delete"):
+            return
+        if t.get("conn") == "busy":
+            client.cancel(t)
+        if t.get("session_id"):
+            client.sessions.pop(t["session_id"], None)
+        del st["threads"][i]
+        if not st["threads"]:
+            st["threads"].append(dummy.new_thread())
+        if st["current"] > i or st["current"] >= len(st["threads"]):
+            st["current"] = max(0, st["current"] - 1)
+        self.draw()
+
+    def new_thread(self, provider_key: str, title: str = "") -> None:
+        self.save_draft()
+        self.state["threads"].insert(0, dummy.new_thread(provider_key, title))
+        self.state["current"] = 0
+        self.mode = "chat"
+        # Start its agent and session now, so the first message goes out at once.
+        client.start(self.window, self.thread)
+        self.show_chat()
+
+    # The MCP servers list
+
+    def mcp_rows(self) -> List[Dict]:
+        q = self.query.lower()
+        conf = sublime.load_settings("ACP.sublime-settings")
+        rows = [{"key": "", "builtin": True, "name": "sublime", "enabled": conf.get("sublime_tools", True) is not False,
+                 "summary": "Sublime's tools: find_symbol, find_references, file_symbols, selection, buffer_text…"}]
+        for e in mcpfile.entries():
+            if e.get("type") in ("http", "sse"):
+                summary = "{}  {}".format(e.get("type"), e.get("url", ""))
+            else:
+                summary = " ".join([e.get("command", "")] + [str(a) for a in e.get("args") or []])
+            rows.append({"key": e["name"], "name": e["name"], "summary": summary,
+                         "enabled": e.get("enabled", True) is not False})
+        return [r for r in rows if not q or q in (r["name"] + " " + r["summary"]).lower()]
+
+    def show_mcp(self) -> None:
+        self.save_draft()
+        self.mode = "mcp"
+        self.view.settings().set("acp.threads", True)   # the list keys
+        self.query = ""
+        self.sel = 0
+        self.set_composer("")
+        self.draw(scroll=True)
+
+    def mcp_toggle(self, name: str) -> None:
+        """A server's switch: the built-in one ("") is the sublime_tools
+        setting, yours are in ACP-mcp.json."""
+        if not name:
+            conf = sublime.load_settings("ACP.sublime-settings")
+            save_user_setting("sublime_tools", conf.get("sublime_tools", True) is False)
+        else:
+            mcpfile.toggle(name)
+        self.draw()
+
+    def mcp_delete(self, name: str) -> None:
+        if not name or not sublime.ok_cancel_dialog(
+                "Delete the MCP server “{}” from {}?".format(name, mcpfile.NAME), "Delete"):
+            return
+        mcpfile.delete(name)
+        self.draw()
+
+    def mcp_edit(self, name: Optional[str]) -> None:
+        """Edit: the servers' file, the cursor on this one.  + Add: a new
+        server (off until edited) and the cursor on it."""
+        if name is None:
+            name = mcpfile.add_template()
+            self.draw()
+            if name is None:      # it went into the open tab
+                return
+        self.window.focus_group(self.left_group())
+        mcpfile.open_at(self.window, name)
+
+    def query_changed(self) -> None:
+        q = self.composer().strip()
+        if q != self.query:
+            self.query = q
+            self.sel = 0
+            self.draw()
+
+    # Clicks in the phantom
+
+    def navigate(self, href: str) -> None:
+        kind, _, rest = href.partition(":")
+        t = self.thread
+        if kind == "threads":
+            self.show_threads()
+        elif kind == "link":
+            self.open_link(rest)
+        elif kind == "rename":
+            self.window.run_command("acp_rename_thread")
+        elif kind == "mcp":
+            self.show_mcp()
+        elif kind == "mcp-add":
+            self.mcp_edit(None)
+        elif kind == "mcp-toggle":
+            self.mcp_toggle(rest)
+        elif kind == "mcp-edit":
+            self.mcp_edit(rest)
+        elif kind == "mcp-del":
+            self.mcp_delete(rest)
+        elif kind == "thread":
+            self.show_chat(int(rest))
+        elif kind == "thread-del":
+            self.delete_thread(int(rest))
+        elif kind == "new":
+            self.window.run_command("acp_new_thread")
+        elif kind == "send":
+            self.send()
+        elif kind == "add":
+            self.window.run_command("acp_add_selection")
+        elif kind in ("model", "mode"):
+            self.window.run_command("acp_pick", {"what": kind})
+        elif kind == "ctx":
+            del t["context"][int(rest)]
+            self.draw()
+        elif kind == "open":
+            self.open_context(t["context"][int(rest)])
+        elif kind == "tool":
+            msg = t["messages"][int(rest)]
+            msg["open"] = not msg.get("open")
+            self.draw()
+        elif kind == "diff":
+            self.open_diff(t["messages"][int(rest)])
+        elif kind == "perm":
+            i, _, answer = rest.partition(":")
+            self.answer(int(i), answer)
+        elif kind == "auth":
+            client.authenticate(self.window, t, rest)
+        elif kind == "think":
+            msg = t["messages"][int(rest)]
+            msg["open"] = not msg.get("open")
+            self.draw()
+
+    def open_link(self, url: str) -> None:
+        """A link in a message: a web address in the browser, a path (with
+        :line) in the editor, relative to the project's first folder."""
+        if re.match(r"^[a-z][a-z0-9+.-]*://", url) and not url.startswith("file://"):
+            sublime.run_command("open_url", {"url": url})
+            return
+        path = url[7:] if url.startswith("file://") else url
+        path = path.split("#", 1)[0]
+        folders = self.window.folders()
+        if not os.path.isabs(path) and folders:
+            path = os.path.join(folders[0], path)
+        self.window.focus_group(self.left_group())
+        self.window.open_file(path, sublime.ENCODED_POSITION)
+
+    def left_group(self) -> int:
+        g = self.window.get_view_index(self.view)[0]
+        return 0 if g != 0 else min(1, self.window.num_groups() - 1)
+
+    def open_context(self, item: Dict) -> None:
+        folders = self.window.folders()
+        path = item["path"] if os.path.isabs(item["path"]) or not folders else os.path.join(folders[0], item["path"])
+        lines = item.get("lines")
+        target = "{}:{}".format(path, lines[0]) if lines else path
+        self.window.focus_group(self.left_group())
+        self.window.open_file(target, sublime.ENCODED_POSITION)
+
+    def open_diff(self, msg: Dict) -> None:
+        self.window.focus_group(self.left_group())
+        v = self.window.new_file()
+        v.set_name("Edit · " + msg.get("path", ""))
+        v.set_scratch(True)
+        v.assign_syntax("Packages/Diff/Diff.sublime-syntax")
+        if msg.get("diffs"):
+            import difflib
+            body = []
+            for path, old, new in msg["diffs"]:
+                body += list(difflib.unified_diff(old.splitlines(), new.splitlines(),
+                                                  "a/" + path, "b/" + path, lineterm=""))
+            v.set_name("Edit · " + os.path.basename(msg["diffs"][0][0]))
+        else:
+            body = ["--- a/" + msg["path"], "+++ b/" + msg["path"], "@@ -211,2 +211,4 @@"]
+            body += [sign + text for sign, _, text in msg["lines"]]
+        v.run_command("append", {"characters": "\n".join(body) + "\n"})
+        v.set_read_only(True)
+
+    def answer(self, i: int, option_id: str) -> None:
+        """A permission card's button: the option goes back to the agent."""
+        client.answer_permission(self.thread, i, option_id)
+        self.draw()
+
+    def send(self) -> None:
+        if self.mode == "threads":
+            self.open_selected()
+            return
+        text = self.composer().strip()
+        if not text:
+            return
+        if text in ("/model", "/mode"):
+            self.set_composer("")
+            self.window.run_command("acp_pick", {"what": text[1:]})
+            return
+        if text == "/clear":
+            self.set_composer("")
+            self.window.run_command("acp_new_thread")
+            return
+        t = self.thread
+        if t.get("conn") == "busy":
+            sublime.status_message("ACP: the agent is still answering (⌘. stops it)")
+            return
+        if not any(m["kind"] == "user" for m in t["messages"]) and t["title"] == "New thread" and not t.get("renamed"):
+            t["title"] = title_from(text) or t["title"]
+        t["messages"].append({"kind": "user", "text": text})
+        context, t["context"] = t["context"], []
+        self.set_composer("")
+        client.send(self.window, t, text, context)
+        self.draw(scroll=True)
+
+    def stop(self) -> None:
+        client.cancel(self.thread)
+        self.draw()
+
+    def add_context(self, items: List[Dict]) -> None:
+        ctx = self.thread["context"]
+        for item in items:
+            if all(c["label"] != item["label"] for c in ctx):
+                ctx.append(item)
+        self.draw()
+
+
+# Opening and closing --------------------------------------------------------
+
+def restore_layout(window: sublime.Window) -> None:
+    saved = window.settings().get(LAYOUT_KEY)
+    if not saved:
+        return
+    n = len(saved["cells"])
+    if window.num_groups() > n and all(not window.views_in_group(g) for g in range(n, window.num_groups())):
+        window.set_layout(saved)
+    window.settings().erase(LAYOUT_KEY)
+
+
+def open_panel(window: sublime.Window, focus: bool = True) -> Panel:
+    p = panels.get(window.id())
+    if not (p and p.view.is_valid()):
+        # A chat view this module has no Panel for (an earlier load's): adopt it.
+        found = next((v for v in window.views() if is_chat(v)), None)
+        if found:
+            p = Panel(window, found)
+            p.set_composer(p.thread.get("draft", ""))
+            p.draw(scroll=True)
+    if p and p.view.is_valid():
+        if focus:
+            window.focus_view(p.view)
+        return p
+    back = window.active_view()
+    layout = window.layout()
+    window.settings().set(LAYOUT_KEY, layout)
+    cols, rows, cells = layout["cols"], layout["rows"], layout["cells"]
+    n = len(cols)
+    window.set_layout({
+        "cols": [c * (1 - PANEL_SHARE) for c in cols] + [1.0],
+        "rows": rows,
+        "cells": cells + [[n - 1, 0, n, len(rows) - 1]],
+    })
+    window.focus_group(window.num_groups() - 1)
+    v = window.new_file(syntax=SYNTAX)
+    s = v.settings()
+    for key, value in VIEW_SETTINGS.items():
+        s.set(key, value)
+    v.set_scratch(True)
+    v.set_name(NAME)
+    p = Panel(window, v)
+    p.set_composer(p.thread.get("draft", ""))
+    p.draw(scroll=True)
+    if focus:
+        window.focus_view(v)
+    elif back:
+        window.focus_view(back)
+    return p
+
+
+def close_panel(window: sublime.Window) -> None:
+    p = panels.pop(window.id(), None)
+    if p and p.view.is_valid():
+        p.save_draft()
+        p.gen += 1
+        p.view.settings().set("acp.closing", True)
+        p.view.close()
+    sublime.set_timeout(lambda: restore_layout(window), 50)
+
+
+def rebind_leftovers() -> None:
+    """Panels left by an earlier load of this package (or a restored
+    session): give them a Panel again instead of closing them."""
+    for w in sublime.windows():
+        chats = [v for v in w.views() if is_chat(v)]
+        if not chats or w.id() in panels:
+            continue
+        # One panel a window: any extra is closed.
+        for extra in chats[1:]:
+            extra.settings().set("acp.closing", True)
+            extra.close()
+        p = Panel(w, chats[0])
+        p.set_composer(p.thread.get("draft", ""))
+        p.draw(scroll=True)
+
+
+def redraw_all() -> None:
+    for p in list(panels.values()):
+        p.draw()
+
+
+def watch_theme() -> None:
+    prefs = sublime.load_settings("Preferences.sublime-settings")
+    prefs.clear_on_change(WATCH_KEY)
+    prefs.add_on_change(WATCH_KEY, lambda: sublime.set_timeout(redraw_all, 200))
+    sublime.set_timeout(rebind_leftovers, 300)
+
+
+def unwatch_theme() -> None:
+    sublime.load_settings("Preferences.sublime-settings").clear_on_change(WATCH_KEY)
+    client.close_all()
+    from .tools import server
+    server.stop()
+    for p in panels.values():
+        p.gen += 1
+    panels.clear()
+
+
+# Commands -----------------------------------------------------------------
+
+class acp_toggle_panel(sublime_plugin.WindowCommand):
+    """ctrl+\\: the panel open, or closed when it is open."""
+
+    def run(self) -> None:
+        p = panels.get(self.window.id())
+        if p and p.view.is_valid():
+            close_panel(self.window)
+        else:
+            open_panel(self.window)
+
+
+class acp_add_selection(sublime_plugin.WindowCommand):
+    """ctrl+shift+\\: each selection of the file in front, or the whole file
+    when nothing is selected, as a chip over the composer."""
+
+    def run(self) -> None:
+        view = self.window.active_view()
+        if not view or is_chat(view):
+            return
+        path = view.file_name() or ""
+        folders = self.window.folders()
+        rel = os.path.relpath(path, folders[0]) if path and folders and path.startswith(folders[0]) else path
+        name = os.path.basename(path) if path else (view.name() or "untitled")
+        items = []
+        for r in view.sel():
+            if r.empty():
+                continue
+            a = view.rowcol(r.begin())[0] + 1
+            b = view.rowcol(r.end() - 1)[0] + 1
+            lines = "L{}".format(a) if a == b else "L{}–{}".format(a, b)
+            items.append({"label": "{} {}".format(name, lines), "path": rel, "lines": [a, b],
+                          "text": view.substr(r)})
+        if not items:
+            items.append({"label": name, "path": rel})
+        p = open_panel(self.window)
+        p.add_context(items)
+        sublime.status_message("ACP: added " + ", ".join(i["label"] for i in items))
+
+
+class acp_toggle_threads(sublime_plugin.WindowCommand):
+    """alt+t: the panel's thread list, or back to the chat."""
+
+    def run(self) -> None:
+        p = open_panel(self.window)
+        if p.mode == "threads":
+            p.show_chat()
+        else:
+            p.show_threads()
+
+
+class acp_threads_key(sublime_plugin.TextCommand):
+    """The thread list's keys: up, down, open, delete, back."""
+
+    def run(self, edit, action: str) -> None:
+        p = panels.get(self.view.window().id()) if self.view.window() else None
+        if not p or p.mode not in ("threads", "mcp"):
+            return
+        if p.mode == "mcp":
+            rows = p.mcp_rows()
+            row = rows[p.sel] if rows and p.sel < len(rows) else None
+            if action in ("up", "down"):
+                p.move(-1 if action == "up" else 1)
+            elif action == "open" and row:
+                p.mcp_toggle(row["key"])
+            elif action == "delete" and row and not row.get("builtin"):
+                p.mcp_delete(row["key"])
+            elif action == "back":
+                p.show_threads()
+            return
+        if action == "up":
+            p.move(-1)
+        elif action == "down":
+            p.move(1)
+        elif action == "open":
+            p.open_selected()
+        elif action == "delete":
+            p.delete_selected()
+        elif action == "back":
+            p.show_chat()
+
+
+class acp_rename_thread(sublime_plugin.WindowCommand):
+    """The chat header's name, clicked: a new name for the thread."""
+
+    def run(self) -> None:
+        p = open_panel(self.window, focus=False)
+        t = p.thread
+
+        def done(name: str) -> None:
+            name = name.strip()
+            if name:
+                t["title"] = name
+                t["renamed"] = True   # the first message no longer names it
+            p.draw()
+            self.window.focus_view(p.view)
+        v = self.window.show_input_panel("Thread name:", t["title"], done, None, lambda: self.window.focus_view(p.view))
+        v.run_command("select_all")
+
+
+class acp_new_thread(sublime_plugin.WindowCommand):
+    """+ New: pick the agent for the new thread, one of the five."""
+
+    def run(self, title: str = "") -> None:
+        items = [sublime.QuickPanelItem(name, detail, "", (sublime.KIND_ID_NAVIGATION, name[0], "agent"))
+                 for _, name, detail, _ in dummy.PROVIDERS]
+
+        def done(i: int) -> None:
+            if i < 0:
+                return
+            p = open_panel(self.window)
+            p.new_thread(dummy.PROVIDERS[i][0], title)
+        self.window.show_quick_panel(items, done, placeholder="New thread with…")
+
+
+class acp_threads(sublime_plugin.WindowCommand):
+    """The window's threads in a quick panel, a new one at the top."""
+
+    def run(self, pick: str = "") -> None:
+        st = state_for(self.window)
+        if pick == "new":
+            self._choose(0)
+            return
+        items = [sublime.QuickPanelItem("New thread", "pick an agent", "", sublime.KIND_AMBIGUOUS)]
+        for i, t in enumerate(st["threads"]):
+            n = len([m for m in t["messages"] if m["kind"] in ("user", "agent")])
+            items.append(sublime.QuickPanelItem(
+                t["title"], "{} · {} · {} messages".format(agent_name(t), t["model"], n),
+                "current" if i == st["current"] else t["when"],
+                (sublime.KIND_ID_NAVIGATION, "t", "thread")))
+        self.window.show_quick_panel(items, self._choose, selected_index=st["current"] + 1,
+                                     placeholder="Threads")
+
+    def _choose(self, i: int) -> None:
+        if i < 0:
+            return
+        st = state_for(self.window)
+        p = panels.get(self.window.id())
+        if p:
+            p.save_draft()
+            p.gen += 1
+        if i == 0:
+            self.window.run_command("acp_new_thread")
+            return
+        p = open_panel(self.window)
+        p.show_chat(i - 1)
+
+
+class acp_pick(sublime_plugin.WindowCommand):
+    """The chips' pickers: the model or the mode, in a quick panel."""
+
+    def run(self, what: str = "model") -> None:
+        p0 = open_panel(self.window, focus=False)
+        t = p0.thread
+        if what == "model":
+            choices = t.get("models") or dummy.models_for(t.get("provider", "claude"))
+        else:
+            choices = t.get("modes") or [(k, k, d) for k, d in dummy.MODES]
+        keys = [k for k, _, _ in choices]
+        items = [sublime.QuickPanelItem(name, detail, "current" if k == t.get(what) else "")
+                 for k, name, detail in choices]
+        if not items:
+            sublime.status_message("ACP: this agent offers no {} choice".format(what))
+            return
+
+        def done(i: int) -> None:
+            if i < 0:
+                return
+            if what == "model":
+                client.choose_model(self.window, t, keys[i])
+            else:
+                client.choose_mode(self.window, t, keys[i])
+            p = panels.get(self.window.id())
+            if p:
+                p.draw()
+                self.window.focus_view(p.view)
+        self.window.show_quick_panel(items, done, selected_index=keys.index(t.get(what)) if t.get(what) in keys else 0,
+                                     placeholder="Model" if what == "model" else "Mode")
+
+
+class acp_browse_files(sublime_plugin.TextCommand):
+    """"browse files…" in the @ completions: every file, in a quick panel."""
+
+    def run(self, edit) -> None:
+        window = self.view.window()
+        if not window:
+            return
+        files = project_files(window)
+
+        def done(i: int) -> None:
+            if i >= 0:
+                self.view.run_command("insert", {"characters": files[i]})
+                p = panels.get(window.id())
+                if p:
+                    p.add_context([{"label": os.path.basename(files[i]), "path": files[i]}])
+        window.show_quick_panel(files, done, placeholder="Add a file to the context")
+
+
+class acp_send(sublime_plugin.TextCommand):
+    def run(self, edit) -> None:
+        p = panels.get(self.view.window().id()) if self.view.window() else None
+        if p and p.view == self.view:
+            p.send()
+
+
+class acp_stop(sublime_plugin.TextCommand):
+    def run(self, edit) -> None:
+        p = panels.get(self.view.window().id()) if self.view.window() else None
+        if p:
+            p.stop()
+
+
+class acp_insert_at(sublime_plugin.TextCommand):
+    def run(self, edit, point: int, text: str) -> None:
+        self.view.insert(edit, point, text)
+
+
+class acp_replace(sublime_plugin.TextCommand):
+    def run(self, edit, text: str) -> None:
+        self.view.replace(edit, sublime.Region(0, self.view.size()), text)
+
+
+class acp_guard(sublime_plugin.TextCommand):
+    """Line 1 back to empty when an edit reached it."""
+
+    def run(self, edit) -> None:
+        v = self.view
+        top = top_of(v)
+        for _ in range(top + 4):
+            if v.size() >= top + 2 and v.substr(sublime.Region(0, top)) == "\n" * top:
+                break
+            head = v.substr(sublime.Region(0, top))
+            v.insert(edit, len(head) - len(head.lstrip("\n")), "\n")
+        for _ in range(3):
+            if v.substr(sublime.Region(v.size() - 2, v.size())) == "\n\n":
+                break
+            v.insert(edit, v.size(), "\n")
+        # Each composer line starts with PAD (a paste, a join, a new line).
+        for line in reversed(composer_lines(v)):
+            text = v.substr(line)
+            have = len(text) - len(text.lstrip(" ")) if text.startswith(" ") else 0
+            if have < len(PAD):
+                v.insert(edit, line.begin(), PAD[have:])
+
+
+def composer_lines(view: sublime.View) -> List[sublime.Region]:
+    top = top_of(view)
+    end = max(top, view.size() - 2)
+    return view.lines(sublime.Region(top, end)) if end >= top else []
+
+
+def needs_guard(view: sublime.View) -> bool:
+    top = top_of(view)
+    if (view.size() < top + 2 or view.substr(sublime.Region(0, top)) != "\n" * top
+            or view.substr(sublime.Region(view.size() - 2, view.size())) != "\n\n"):
+        return True
+    return any(not view.substr(sublime.Region(l.begin(), l.begin() + len(PAD))) == PAD for l in composer_lines(view))
+
+
+class acp_join(sublime_plugin.TextCommand):
+    """Backspace at a line's padding joins it to the line above (the first
+    line's padding stays); Delete at a line's end joins the next one."""
+
+    def run(self, edit, forward: bool = False) -> None:
+        v = self.view
+        top = top_of(v)
+        for r in reversed(list(v.sel())):
+            if not r.empty():
+                v.erase(edit, r)
+                continue
+            pt = r.begin()
+            line = v.line(pt)
+            if forward:
+                if pt == line.end() and pt < v.size() - 2:
+                    v.erase(edit, sublime.Region(pt, pt + 1 + len(PAD)))
+                elif pt < v.size() - 2:
+                    v.erase(edit, sublime.Region(pt, pt + 1))
+            elif pt - line.begin() <= len(PAD):
+                if line.begin() > top:
+                    v.erase(edit, sublime.Region(line.begin() - 1, line.begin() + len(PAD)))
+            else:
+                v.erase(edit, sublime.Region(pt - 1, pt))
+
+
+class acp_noop(sublime_plugin.TextCommand):
+    def run(self, edit) -> None:
+        pass
+
+
+# MCP servers in the settings ---------------------------------------------------
+
+def save_user_setting(key: str, value) -> None:
+    """One key into the user's ACP.sublime-settings (Packages/User), the
+    rest of that file kept.  Not sublime.save_settings: it writes every
+    default into the user file, freezing them there."""
+    import json
+    path = os.path.join(sublime.packages_path(), "User", "ACP.sublime-settings")
+    data: Dict = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = sublime.decode_value(fh.read()) or {}
+        except Exception as e:
+            sublime.error_message("ACP: could not read {}: {}\nNothing was changed.".format(path, e))
+            return
+    data[key] = value
+    sublime.load_settings("ACP.sublime-settings").set(key, value)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
+
+
+class acp_mcp_edit(sublime_plugin.WindowCommand):
+    """Open the MCP servers' file: at `name`, or with a new server."""
+
+    def run(self, name: str = "") -> None:
+        p = open_panel(self.window, focus=False)
+        p.mcp_edit(name or None)
+
+
+# Completions --------------------------------------------------------------
+
+_files_cache: Dict[int, tuple] = {}
+SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".idea"}
+
+
+def project_files(window: sublime.Window, limit: int = 4000) -> List[str]:
+    hit = _files_cache.get(window.id())
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
+    out: List[str] = []
+    for folder in window.folders()[:1]:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".")]
+            for f in files:
+                out.append(os.path.relpath(os.path.join(root, f), folder))
+                if len(out) >= limit:
+                    break
+            if len(out) >= limit:
+                break
+    _files_cache[window.id()] = (time.time(), out)
+    return out
+
+
+def file_completions(window: sublime.Window, prefix: str) -> sublime.CompletionList:
+    items = []
+    low = prefix.lower()
+    for path in project_files(window):
+        name = os.path.basename(path)
+        if low and low not in path.lower():
+            continue
+        folder = os.path.dirname(path)
+        items.append(sublime.CompletionItem(
+            path if "/" in prefix else name, annotation=(folder.rsplit("/", 1)[-1] + "/") if folder else "",
+            completion=path, kind=(sublime.KIND_ID_NAVIGATION, "f", "file")))
+        if len(items) >= 200:
+            break
+    items.append(sublime.CompletionItem("selection", annotation="active view",
+                                        completion="selection", kind=(sublime.KIND_ID_MARKUP, "s", "selection")))
+    items.append(sublime.CompletionItem.command_completion(
+        "browse files…", "acp_browse_files", annotation="panel", kind=(sublime.KIND_ID_AMBIGUOUS, "…", "")))
+    return sublime.CompletionList(items, sublime.INHIBIT_WORD_COMPLETIONS | sublime.INHIBIT_EXPLICIT_COMPLETIONS)
+
+
+def command_completions(thread: Optional[Dict] = None) -> sublime.CompletionList:
+    """The agent's own commands (available_commands_update), and the
+    panel's /model, /mode and /clear."""
+    own = (thread or {}).get("commands") or []
+    local = [("/model", "→ quick panel"), ("/mode", "→ quick panel"), ("/clear", "new thread")]
+    items = [sublime.CompletionItem(cmd, annotation=detail[:60], completion=cmd,
+                                    kind=(sublime.KIND_ID_FUNCTION, "/", "command"))
+             for cmd, detail in own + [c for c in local if c[0] not in dict(own)]]
+    return sublime.CompletionList(items, sublime.INHIBIT_WORD_COMPLETIONS | sublime.INHIBIT_EXPLICIT_COMPLETIONS)
+
+
+# The listener -------------------------------------------------------------
+
+class AcpListener(sublime_plugin.EventListener):
+    def on_query_completions(self, view, prefix, locations):
+        if not is_chat(view) or not view.window():
+            return None
+        loc = locations[0]
+        start = loc - len(prefix)
+        before = view.substr(sublime.Region(view.line(loc).begin(), start))
+        if start > 0 and view.substr(start - 1) == "@":
+            return file_completions(view.window(), prefix)
+        if prefix.startswith("/") and not before.strip():
+            p = panels.get(view.window().id())
+            return command_completions(p.thread if p else None)
+        return None
+
+    def on_post_text_command(self, view, name, args):
+        # An accepted @file becomes a chip as well.
+        if not is_chat(view) or name not in ("commit_completion", "insert_best_completion", "auto_complete"):
+            return
+        p = panels.get(view.window().id()) if view.window() else None
+        if not p:
+            return
+        pt = view.sel()[0].begin()
+        word = view.substr(view.word(pt - 1)) if pt > 1 else ""
+        if pt - len(word) - 1 >= top_of(view) and view.substr(pt - len(word) - 1) == "@" and word:
+            if word == "selection":
+                return
+            files = project_files(view.window())
+            if word in files:
+                p.add_context([{"label": os.path.basename(word), "path": word}])
+
+    def on_text_command(self, view, name, args):
+        if not is_chat(view):
+            return None
+        back = name == "left_delete" or (name == "delete_word" and not (args or {}).get("forward", True))
+        fwd = name == "right_delete" or (name == "delete_word" and (args or {}).get("forward", True))
+        # At a line's padding (going back) or a line's end (going forward)
+        # the edit would eat a newline or the padding: join the lines instead.
+        if back and any(r.empty() and r.begin() - view.line(r.begin()).begin() <= len(PAD) for r in view.sel()):
+            return ("acp_join", {})
+        if fwd and any(r.empty() and r.end() == view.line(r.end()).end() for r in view.sel()):
+            return ("acp_join", {"forward": True})
+        return None
+
+    def on_selection_modified(self, view):
+        if not is_chat(view) or not fuse.ok(view, "on_selection_modified"):
+            return
+        sel = view.sel()
+        top = top_of(view)
+        last = max(top, view.size() - 2)
+        if view.size() < top + 2:
+            return
+
+        def clamp(pt: int) -> int:
+            pt = min(last, max(top, pt))
+            # Never inside a line's padding.
+            begin = view.line(pt).begin()
+            return max(pt, min(begin + len(PAD), view.line(pt).end()))
+        regions = [sublime.Region(clamp(r.a), clamp(r.b)) for r in sel]
+        if [(r.a, r.b) for r in regions] != [(r.a, r.b) for r in sel]:
+            sel.clear()
+            sel.add_all(regions)
+
+    def on_modified(self, view):
+        if not is_chat(view) or not fuse.ok(view, "on_modified"):
+            return
+        # Typing changes nothing drawn: the hints phantom is anchored at the
+        # box's foot and moves with the text by itself.  Only a repair (a
+        # guard line or padding put back) places it again.
+        p = panels.get(view.window().id()) if view.window() else None
+        if needs_guard(view):
+            view.run_command("acp_guard")
+            if p and p.view == view:
+                p.place_hint()
+        # The thread list's search: the list follows what is typed.
+        if p and p.view == view and p.mode in ("threads", "mcp"):
+            p.query_changed()
+
+    def on_post_save(self, view):
+        """The MCP servers' file saved: the MCP page shows it at once."""
+        if view.file_name() and os.path.realpath(view.file_name()) == os.path.realpath(mcpfile.path()):
+            for p in list(panels.values()):
+                if p.mode == "mcp":
+                    p.draw()
+
+    def on_query_context(self, view, key, operator, operand, match_all):
+        """acp.panel_open: this window has the ACP panel open (for a key such
+        as super+shift+k that goes to the panel when it is there)."""
+        if key != "acp.panel_open":
+            return None
+        w = view.window()
+        p = panels.get(w.id()) if w else None
+        value = bool(p and p.view.is_valid())
+        want = True if operand is None else bool(operand)
+        return value == want if operator in (sublime.OP_EQUAL, None) else value != want
+
+    def on_activated(self, view):
+        # A project's own scheme, or the system's light/dark switch, has no
+        # event: look again when the panel comes to the front.
+        if is_chat(view) and view.window():
+            p = panels.get(view.window().id())
+            if p and p._key() != p.drawn:
+                p.draw()
+
+    def on_pre_close(self, view):
+        if not is_chat(view) or view.settings().get("acp.closing"):
+            return
+        window = view.window()
+        if not window:
+            return
+        p = panels.pop(window.id(), None)
+        if p:
+            p.save_draft()
+            p.gen += 1
+        sublime.set_timeout(lambda: restore_layout(window), 50)
+
+
+__all__ = [
+    "acp_toggle_panel", "acp_add_selection", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
+    "acp_mcp_edit", "acp_insert_at",
+    "acp_send", "acp_stop", "acp_replace", "acp_guard", "acp_join", "acp_noop", "AcpListener",
+]

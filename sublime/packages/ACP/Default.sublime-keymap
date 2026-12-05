@@ -1,0 +1,23 @@
+[
+    {"keys": ["ctrl+\\"], "command": "acp_toggle_panel"},
+    {"keys": ["ctrl+shift+\\"], "command": "acp_add_selection"},
+    {"keys": ["alt+t"], "command": "acp_toggle_threads"},
+
+    {"keys": ["enter"], "command": "acp_send", "context": [
+        {"key": "setting.acp.chat", "operator": "equal", "operand": true},
+        {"key": "auto_complete_visible", "operator": "equal", "operand": false}
+    ]},
+    {"keys": ["shift+enter"], "command": "insert", "args": {"characters": "\n  "}, "context": [
+        {"key": "setting.acp.chat", "operator": "equal", "operand": true}
+    ]},
+    {"keys": ["super+."], "command": "acp_stop", "context": [
+        {"key": "setting.acp.chat", "operator": "equal", "operand": true}
+    ]},
+
+    // The thread list (alt+t in the panel): after acp_send, so enter opens.
+    {"keys": ["up"], "command": "acp_threads_key", "args": {"action": "up"}, "context": [{"key": "setting.acp.threads", "operator": "equal", "operand": true}]},
+    {"keys": ["down"], "command": "acp_threads_key", "args": {"action": "down"}, "context": [{"key": "setting.acp.threads", "operator": "equal", "operand": true}]},
+    {"keys": ["enter"], "command": "acp_threads_key", "args": {"action": "open"}, "context": [{"key": "setting.acp.threads", "operator": "equal", "operand": true}]},
+    {"keys": ["super+backspace"], "command": "acp_threads_key", "args": {"action": "delete"}, "context": [{"key": "setting.acp.threads", "operator": "equal", "operand": true}]},
+    {"keys": ["escape"], "command": "acp_threads_key", "args": {"action": "back"}, "context": [{"key": "setting.acp.threads", "operator": "equal", "operand": true}]}
+]

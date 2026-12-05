@@ -1,0 +1,510 @@
+"""
+Between the agents and the panel: starts sessions for threads, turns what
+the agent streams (session/update) into the thread's messages, and answers
+what the agent asks of the editor (permissions, reading and writing files).
+
+A thread (a dict in chat.states) gets these keys once it has a session:
+    session_id, conn ("connecting", "ready", "busy", "failed"),
+    models [(id, name, detail)], model, model_via ("set_model" or a config id),
+    modes [(id, name, detail)], mode, commands [(name, detail)]
+"""
+from __future__ import annotations
+import difflib
+import os
+from typing import Any, Dict, List, Optional
+
+import sublime
+
+from . import acp, dummy, tools
+
+STATUS_GLYPH = {"pending": "·", "in_progress": "…", "completed": "✓", "failed": "✕"}
+
+
+def file_uri(path: str) -> str:
+    return "file://" + path
+
+
+class Client:
+    def __init__(self) -> None:
+        self.agents: Dict[str, Any] = {}
+        self.sessions: Dict[str, tuple] = {}   # session id -> (window id, thread)
+        self.draw_queued: Dict[int, bool] = {}
+
+    # Agents
+
+    def agent(self, key: str):
+        a = self.agents.get(key)
+        if a is None:
+            if key == "local":
+                a = acp.LocalAgent(self)
+            else:
+                name = dummy.provider(key)[1]
+                a = acp.Agent(key, name, acp.command_for(key), self)
+            self.agents[key] = a
+        return a
+
+    def close_all(self) -> None:
+        for a in self.agents.values():
+            a.close()
+        self.agents.clear()
+        self.sessions.clear()
+
+    # Drawing, batched: an agent streams many small updates
+
+    def redraw(self, window_id: int, scroll: bool = True) -> None:
+        if self.draw_queued.get(window_id):
+            return
+        self.draw_queued[window_id] = True
+
+        def go() -> None:
+            self.draw_queued[window_id] = False
+            from .chat import panels
+            p = panels.get(window_id)
+            if p and p.view.is_valid():
+                p.draw(scroll=scroll and p.mode == "chat")
+        sublime.set_timeout(go, 40)
+
+    # Sessions
+
+    def start(self, window: sublime.Window, thread: Dict, then=None) -> None:
+        """A session for `thread` (once): the agent started and initialized
+        first.  `then()` runs when the session is ready."""
+        if thread.get("session_id"):
+            if then:
+                then()
+            return
+        waiting = thread.setdefault("_waiting", [])
+        if then:
+            waiting.append(then)
+        if thread.get("conn") == "connecting":
+            return
+        thread["conn"] = "connecting"
+        wid = window.id()
+        cwd = cwd_for(window)
+        agent = self.agent(thread.get("provider", "claude"))
+        self.redraw(wid)
+
+        def started(err: Optional[str]) -> None:
+            if err:
+                self._fail(wid, thread, err)
+                return
+            servers, skipped = mcp_servers(window, agent)
+            if skipped:
+                note(thread, "{} cannot use HTTP/SSE MCP servers; left out: {}".format(agent.name, ", ".join(skipped)), "warn")
+            agent.new_session(cwd, servers, lambda r, e: self._session(wid, thread, agent, r, e))
+        agent.ensure(cwd, started)
+
+    def _session(self, wid: int, thread: Dict, agent, result, err) -> None:
+        if err:
+            if getattr(err, "code", None) == -32000 and agent.auth_methods():
+                thread["conn"] = "failed"
+                note(thread, "{} needs you to sign in.".format(agent.name), "warn",
+                     actions=[("auth:" + m.get("id", ""), m.get("name") or m.get("id", "Sign in"))
+                              for m in agent.auth_methods()])
+                self.redraw(wid)
+                return
+            self._fail(wid, thread, "session/new failed: {}".format(err))
+            return
+        result = result or {}
+        sid = result.get("sessionId")
+        thread["session_id"] = sid
+        thread["conn"] = "ready"
+        self.sessions[sid] = (wid, thread)
+        read_modes_models(thread, result)
+        waiting, thread["_waiting"] = thread.get("_waiting", []), []
+        for fn in waiting:
+            fn()
+        self.redraw(wid)
+
+    def _fail(self, wid: int, thread: Dict, text: str) -> None:
+        thread["conn"] = "failed"
+        thread["_waiting"] = []
+        note(thread, text, "error")
+        self.redraw(wid)
+
+    def authenticate(self, window: sublime.Window, thread: Dict, method_id: str) -> None:
+        agent = self.agent(thread.get("provider", "claude"))
+        wid = window.id()
+
+        def done(result, err) -> None:
+            if err:
+                self._fail(wid, thread, "sign-in failed: {}".format(err))
+                return
+            thread["conn"] = None
+            self.start(window, thread)
+        agent.authenticate(method_id, done)
+
+    # A turn
+
+    def send(self, window: sublime.Window, thread: Dict, text: str, context: List[Dict]) -> None:
+        wid = window.id()
+        agent = self.agent(thread.get("provider", "claude"))
+
+        def go() -> None:
+            # Built once the agent is initialized: its capabilities decide
+            # whether a selection goes as an embedded resource or as text.
+            blocks = prompt_blocks(window, agent, text, context)
+            thread["conn"] = "busy"
+            self.redraw(wid)
+            agent.prompt(thread["session_id"], blocks, lambda r, e: self._turn_done(wid, thread, r, e))
+        if thread.get("conn") == "failed":
+            thread["conn"] = None
+        self.start(window, thread, go)
+
+    def _turn_done(self, wid: int, thread: Dict, result, err) -> None:
+        end_streaming(thread)
+        thread["conn"] = "ready" if thread.get("session_id") else "failed"
+        thread["turn"] = thread.get("turn", 0) + 1
+        if err:
+            note(thread, "The turn failed: {}".format(err), "error")
+        else:
+            reason = (result or {}).get("stopReason", "end_turn")
+            if reason == "cancelled":
+                note(thread, "Stopped.", "muted")
+            elif reason != "end_turn":
+                note(thread, {"max_tokens": "Stopped: the reply hit the token limit.",
+                              "max_turn_requests": "Stopped: too many requests in one turn.",
+                              "refusal": "The agent refused."}.get(reason, "Stopped: " + reason), "warn")
+        for m in thread["messages"]:
+            if m["kind"] == "permission" and not m.get("state"):
+                m["state"] = "expired"
+        self.redraw(wid)
+
+    def cancel(self, thread: Dict) -> None:
+        sid = thread.get("session_id")
+        if not sid:
+            return
+        agent = self.agent(thread.get("provider", "claude"))
+        # Pending permission requests are answered "cancelled" first.
+        for m in thread["messages"]:
+            if m["kind"] == "permission" and not m.get("state") and m.get("rid") is not None:
+                agent.respond(m["rid"], {"outcome": {"outcome": "cancelled"}})
+                m["state"] = "cancelled"
+        agent.cancel(sid)
+
+    def answer_permission(self, thread: Dict, index: int, option_id: str) -> None:
+        m = thread["messages"][index]
+        if m.get("state"):
+            return
+        agent = self.agent(thread.get("provider", "claude"))
+        agent.respond(m["rid"], {"outcome": {"outcome": "selected", "optionId": option_id}})
+        chosen = next((o for o in m.get("options", []) if o.get("optionId") == option_id), {})
+        m["state"] = chosen.get("kind") or "selected"
+        m["chosen"] = chosen.get("name") or option_id
+
+    def choose_model(self, window: sublime.Window, thread: Dict, model_id: str) -> None:
+        agent = self.agent(thread.get("provider", "claude"))
+        sid = thread.get("session_id")
+        thread["model"] = model_id
+        if not sid:
+            return
+        via = thread.get("model_via", "set_model")
+        cb = lambda r, e: e and note(thread, "Could not switch the model: {}".format(e), "error")
+        if via == "set_model":
+            agent.set_model(sid, model_id, cb)
+        else:
+            agent.set_config_option(sid, via, model_id, cb)
+
+    def choose_mode(self, window: sublime.Window, thread: Dict, mode_id: str) -> None:
+        agent = self.agent(thread.get("provider", "claude"))
+        thread["mode"] = mode_id
+        if thread.get("session_id"):
+            agent.set_mode(thread["session_id"], mode_id,
+                           lambda r, e: e and note(thread, "Could not switch the mode: {}".format(e), "error"))
+
+    # From the agent
+
+    def session_update(self, agent, sid: str, update: Dict) -> None:
+        hit = self.sessions.get(sid)
+        if not hit:
+            return
+        wid, thread = hit
+        apply_update(thread, update)
+        self.redraw(wid)
+
+    def agent_request(self, agent, rid: Any, method: str, params: Dict) -> None:
+        try:
+            if method == "session/request_permission":
+                hit = self.sessions.get(params.get("sessionId"))
+                if not hit:
+                    agent.respond(rid, {"outcome": {"outcome": "cancelled"}})
+                    return
+                wid, thread = hit
+                end_streaming(thread)
+                tc = params.get("toolCall") or {}
+                raw = tc.get("rawInput") or {}
+                detail = raw.get("command") or raw.get("file_path") or raw.get("path") or ""
+                if not detail and tc.get("locations"):
+                    detail = tc["locations"][0].get("path", "")
+                known = next((m for m in thread["messages"] if m.get("id") == tc.get("toolCallId")), None)
+                title = tc.get("title") or (known or {}).get("title") or "use a tool"
+                thread["messages"].append({"kind": "permission", "rid": rid, "title": title,
+                                           "command": str(detail), "options": params.get("options") or [],
+                                           "state": None})
+                self.redraw(wid)
+            elif method == "fs/read_text_file":
+                agent.respond(rid, {"content": read_text(params.get("path", ""), params.get("line"), params.get("limit"))})
+            elif method == "fs/write_text_file":
+                write_text(params.get("path", ""), params.get("content", ""))
+                agent.respond(rid, {})
+            else:
+                agent.respond(rid, error={"code": -32601, "message": "method not found: " + method})
+        except FileNotFoundError as e:
+            agent.respond(rid, error={"code": -32002, "message": str(e)})
+        except Exception as e:
+            agent.respond(rid, error={"code": -32603, "message": str(e)})
+
+    def agent_exited(self, agent, stderr_tail: str) -> None:
+        for sid, (wid, thread) in list(self.sessions.items()):
+            if thread.get("provider", "claude") != agent.key:
+                continue
+            del self.sessions[sid]
+            thread["session_id"] = None
+            if thread.get("conn") in ("busy", "ready"):
+                end_streaming(thread)
+                note(thread, "{} stopped. The next message starts a new session.".format(agent.name)
+                     + ("\n" + stderr_tail if stderr_tail else ""), "error")
+            thread["conn"] = None
+            self.redraw(wid)
+
+
+client = Client()
+
+
+# Turning updates into messages ----------------------------------------------
+
+def note(thread: Dict, text: str, tone: str = "muted", actions=None) -> None:
+    thread["messages"].append({"kind": "notice", "text": text, "tone": tone, "actions": actions or []})
+
+
+def end_streaming(thread: Dict) -> None:
+    for m in thread["messages"]:
+        if m.get("streaming"):
+            m["streaming"] = False
+
+
+def content_text(c: Any) -> str:
+    if isinstance(c, dict):
+        if c.get("type") == "text":
+            return c.get("text", "")
+        if c.get("type") == "resource_link":
+            return c.get("uri", "")
+        if c.get("type") == "resource":
+            return (c.get("resource") or {}).get("text", "")
+    return ""
+
+
+def append_chunk(thread: Dict, kind: str, text: str) -> None:
+    msgs = thread["messages"]
+    if msgs and msgs[-1]["kind"] == kind and msgs[-1].get("streaming"):
+        msgs[-1]["text"] += text
+    else:
+        end_streaming(thread)
+        msgs.append({"kind": kind, "text": text, "streaming": True})
+
+
+def tool_fields(msg: Dict, u: Dict) -> None:
+    for key in ("title", "status"):
+        if u.get(key) is not None:
+            msg[key] = u[key]
+    if u.get("kind") is not None:
+        msg["tool_kind"] = u["kind"]
+    if u.get("locations"):
+        msg["path"] = u["locations"][0].get("path", "")
+    if u.get("rawInput") is not None:
+        msg["raw"] = u["rawInput"]
+    if u.get("content") is not None:
+        diffs, texts = [], []
+        for c in u["content"]:
+            if c.get("type") == "diff":
+                diffs.append((c.get("path", ""), c.get("oldText") or "", c.get("newText") or ""))
+            elif c.get("type") == "content":
+                texts.append(content_text(c.get("content")))
+        msg["diffs"] = diffs
+        msg["text"] = "\n".join(t for t in texts if t)
+        if diffs and "_shown" not in msg:
+            msg["open"], msg["_shown"] = True, True   # an edit shows its lines
+
+
+def apply_update(thread: Dict, u: Dict) -> None:
+    kind = u.get("sessionUpdate")
+    msgs = thread["messages"]
+    if kind == "agent_message_chunk":
+        append_chunk(thread, "agent", content_text(u.get("content")))
+    elif kind == "agent_thought_chunk":
+        append_chunk(thread, "thought", content_text(u.get("content")))
+    elif kind == "user_message_chunk":
+        append_chunk(thread, "user", content_text(u.get("content")))
+    elif kind == "tool_call":
+        end_streaming(thread)
+        msg = {"kind": "tool", "id": u.get("toolCallId"), "title": "", "status": "pending", "open": False}
+        tool_fields(msg, u)
+        msgs.append(msg)
+    elif kind == "tool_call_update":
+        msg = next((m for m in reversed(msgs) if m.get("id") == u.get("toolCallId")), None)
+        if msg is None:
+            msg = {"kind": "tool", "id": u.get("toolCallId"), "title": "", "status": "pending", "open": False}
+            msgs.append(msg)
+        tool_fields(msg, u)
+    elif kind == "plan":
+        end_streaming(thread)
+        entries = u.get("entries") or []
+        last = next((m for m in reversed(msgs) if m["kind"] in ("plan", "user")), None)
+        if last and last["kind"] == "plan":
+            last["entries"] = entries
+        else:
+            msgs.append({"kind": "plan", "entries": entries})
+    elif kind == "available_commands_update":
+        thread["commands"] = [("/" + c.get("name", ""), c.get("description", ""))
+                              for c in u.get("availableCommands") or []]
+    elif kind == "current_mode_update":
+        thread["mode"] = u.get("currentModeId") or thread.get("mode")
+    elif kind == "config_option_update":
+        read_modes_models(thread, {"configOptions": u.get("configOptions") or []})
+
+
+def read_modes_models(thread: Dict, result: Dict) -> None:
+    """Modes and models from session/new (or a config update): the stable
+    `modes`, the `models` some agents send, or `configOptions`."""
+    modes = result.get("modes")
+    if modes:
+        thread["modes"] = [(m.get("id"), m.get("name") or m.get("id"), m.get("description") or "")
+                           for m in modes.get("availableModes") or []]
+        thread["mode"] = modes.get("currentModeId") or thread.get("mode")
+    models = result.get("models")
+    if models:
+        thread["models"] = [(m.get("modelId"), m.get("name") or m.get("modelId"), m.get("description") or "")
+                            for m in models.get("availableModels") or []]
+        thread["model"] = models.get("currentModelId") or thread.get("model")
+        thread["model_via"] = "set_model"
+    for opt in result.get("configOptions") or []:
+        oid = str(opt.get("id", ""))
+        if "model" in oid.lower() or str(opt.get("category", "")).lower() == "model":
+            choices = opt.get("options") or []
+            thread["models"] = [(c.get("value"), c.get("name") or c.get("value"), c.get("description") or "")
+                                for c in choices if isinstance(c, dict)]
+            thread["model"] = opt.get("currentValue") or thread.get("model")
+            thread["model_via"] = oid
+
+
+def diff_lines(old: str, new: str, limit: int = 14) -> List[tuple]:
+    """(sign, line number, text) for a tool's diff card: the changed lines
+    with a line of context, at most `limit`."""
+    out = []
+    a, b = old.splitlines(), new.splitlines()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
+        if tag == "equal":
+            continue
+        if i1 > 0 and (not out or out[-1][1] != str(i1)):
+            out.append((" ", str(i1), a[i1 - 1]))
+        for k in range(i1, i2):
+            out.append(("-", str(k + 1), a[k]))
+        for k in range(j1, j2):
+            out.append(("+", str(k + 1), b[k]))
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+# The prompt -------------------------------------------------------------------
+
+def prompt_blocks(window: sublime.Window, agent, text: str, context: List[Dict]) -> List[Dict]:
+    blocks: List[Dict] = [{"type": "text", "text": text}]
+    folders = window.folders()
+    for item in context:
+        path = item.get("path", "")
+        if path and not os.path.isabs(path) and folders:
+            path = os.path.join(folders[0], path)
+        if item.get("text") is not None:
+            a, b = (item.get("lines") or [0, 0])
+            if agent.embedded_context():
+                blocks.append({"type": "resource", "resource": {
+                    "uri": file_uri(path) + ("#L{}-L{}".format(a, b) if a else ""),
+                    "text": item["text"], "mimeType": "text/plain"}})
+            else:
+                blocks.append({"type": "text", "text": "{} lines {}-{}:\n```\n{}\n```".format(path, a, b, item["text"])})
+        elif path:
+            blocks.append({"type": "resource_link", "uri": file_uri(path), "name": os.path.basename(path)})
+    return blocks
+
+
+def cwd_for(window: sublime.Window) -> str:
+    folders = window.folders()
+    if folders:
+        return folders[0]
+    v = window.active_view()
+    if v and v.file_name():
+        return os.path.dirname(v.file_name())
+    return os.path.expanduser("~")
+
+
+def mcp_servers(window: sublime.Window, agent) -> tuple:
+    """The MCP servers a new session gets: Sublime's own tools (unless
+    "sublime_tools" is off), then the user's, from ACP-mcp.json
+    (core/mcpfile.py) and the project's settings "acp_mcp_servers".
+
+    An entry is {"name", "command", "args", "env": {...}} (stdio), or
+    {"name", "type": "http" | "sse", "url", "headers": {...}}.  ACP wants
+    env and headers as [{name, value}].  HTTP and SSE go only to agents
+    that say they support them.  Returns (servers, names left out)."""
+    conf = acp.settings()
+    out: List[Dict] = []
+    skipped: List[str] = []
+    if getattr(agent, "key", "") != "local" and conf.get("sublime_tools", True):
+        out.append(tools.stdio_entry(conf.get("python") or "python3"))
+    project = ((window.project_data() or {}).get("settings") or {}).get("acp_mcp_servers") or []
+    mcp_caps = (agent.caps().get("mcpCapabilities") or {}) if hasattr(agent, "caps") else {}
+    from . import mcpfile
+    for entry in mcpfile.entries() + list(project):
+        if not isinstance(entry, dict) or entry.get("enabled") is False:
+            continue
+        name = entry.get("name") or entry.get("command") or entry.get("url") or "mcp"
+        kind = entry.get("type", "stdio")
+        if kind in ("http", "sse"):
+            if not mcp_caps.get(kind):
+                skipped.append(name)
+                continue
+            out.append({"type": kind, "name": name, "url": entry.get("url", ""),
+                        "headers": [{"name": k, "value": str(v)} for k, v in (entry.get("headers") or {}).items()]})
+        else:
+            out.append({"name": name, "command": entry.get("command", ""), "args": list(entry.get("args") or []),
+                        "env": [{"name": k, "value": str(v)} for k, v in (entry.get("env") or {}).items()]})
+    if getattr(agent, "key", "") == "local":
+        return [], []
+    return out, skipped
+
+
+# The client's file system: open buffers win over the disk ---------------------
+
+def view_for(path: str) -> Optional[sublime.View]:
+    for w in sublime.windows():
+        v = w.find_open_file(path)
+        if v:
+            return v
+    return None
+
+
+def read_text(path: str, line: Optional[int] = None, limit: Optional[int] = None) -> str:
+    v = view_for(path)
+    if v:
+        text = v.substr(sublime.Region(0, v.size()))
+    else:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    if line or limit:
+        lines = text.split("\n")
+        start = max(0, (line or 1) - 1)
+        end = start + limit if limit else len(lines)
+        text = "\n".join(lines[start:end])
+    return text
+
+
+def write_text(path: str, content: str) -> None:
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    v = view_for(path)
+    if v and not v.is_dirty():
+        sublime.set_timeout(lambda: v.is_valid() and v.run_command("revert"), 50)
