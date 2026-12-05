@@ -699,7 +699,7 @@ class Controller:
                 if used + len(ref) + 1 > subject_w - 12:
                     break
                 chips += ('<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>&nbsp;'
-                          .format(col.chip, col.fg, px(3 * k), px(2 * k), nb(ref)))
+                          .format(bg or col.chip, col.fg, px(3 * k), px(2 * k), nb(ref)))   # on a tinted row, no grey
                 used += len(ref) + 2
             subject = chips + '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.subject, subject_w - 2 - used)))
             inner = cell(subject_w * em, subject)
