@@ -109,10 +109,7 @@ def reset_all(window: sublime.Window, repo: str) -> None:
 
 
 def apply_patch(window: sublime.Window, repo: str, patch: str, how: str) -> None:
-    """A hunk: "stage" it, "unstage" it, or "restore" it (throw it away)."""
-    if how == "restore" and not sublime.ok_cancel_dialog(
-            "Restore this block, dropping its changes?\n\nThis cannot be undone.", "Restore"):
-        return
+    """A hunk: "stage" it, "unstage" it, or "restore" it (throw it away, without asking)."""
     args = {"stage": ["--cached"], "unstage": ["--cached", "-R"], "restore": ["-R"]}[how]
     run(window, repo, lambda g: g.run("apply", *args, "--recount", "--whitespace=nowarn", "-", stdin=patch,
                                       check=True) and None)
