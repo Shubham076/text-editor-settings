@@ -40,10 +40,9 @@ ICON = 17.0
 PILL_ICON = 13.0     # in the box on a changed line: no taller than the text
 ACTIVE = ("#7350a8", 0.22)      # a pressed toggle
 FILE_HEADER = ("#7350a8", 0.10)
-ADDED_GUTTER = ("#2da44e", 0.15)
-ADDED_LINE = ("#2da44e", 0x26 / 255)       # as scheme.py's git.tab.added
-DELETED_LINE = ("#cf222e", 0x1f / 255)     # as scheme.py's git.tab.deleted
-DELETED_GUTTER = ("#cf222e", 0.12)
+# The numbers beside a line are tinted as the line is (scheme.py's TINTS).
+ADDED_GUTTER = ADDED_LINE = "added"
+DELETED_GUTTER = DELETED_LINE = "deleted"
 
 
 # The diff
@@ -380,10 +379,18 @@ class Changes:
     def col(self) -> Colors:
         return Colors(self.view)
 
-    def tint(self, rgba: Tuple[str, float]) -> str:
-        bg = drawn.hex_rgb(self.view.style().get("background", "#ffffff")[:7])
-        c = drawn.hex_rgb(rgba[0])
-        return "#" + "".join("{:02x}".format(int(round(a * rgba[1] + b * (1 - rgba[1])))) for a, b in zip(c, bg))
+    def tint(self, name) -> str:
+        """scheme.py's tint `name`, mixed over the page as the scheme draws it
+        (or a (color, strength) pair)."""
+        col = self.col()
+        bg = drawn.hex_rgb(col.bg)
+        if isinstance(name, str):
+            from .scheme import TINTS
+            base, alpha = TINTS[name]
+            c, t = col.base[base], alpha / 255
+        else:
+            c, t = drawn.hex_rgb(name[0]), name[1]
+        return "#" + "".join("{:02x}".format(int(round(a * t + b * (1 - t)))) for a, b in zip(c, bg))
 
     def href(self, fn: Callable[[], None]) -> str:
         key = str(len(self.links))
@@ -766,10 +773,10 @@ class Changes:
             l=cell(W - right_w - px(20 * k), left), r=cell(right_w, right, "right") if right_w else "")
 
     def green(self) -> str:
-        return "#1a7f37" if not self._dark() else "#3fb950"
+        return self.col().green
 
     def red(self) -> str:
-        return "#cf222e" if not self._dark() else "#f85149"
+        return self.col().red
 
     def _dark(self) -> bool:
         r, g, b = drawn.hex_rgb(self.view.style().get("background", "#ffffff")[:7])

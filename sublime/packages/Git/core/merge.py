@@ -39,9 +39,7 @@ __all__ = (
 SETTING = "git_tab.merge"
 SIDE_SETTING = "git_tab.merge_side"
 ICON = 17.0
-CURRENT = ("#4f8a3c", 0x1f / 255)    # the current side, as git.tab.current in scheme.py
-INCOMING = ("#7350a8", 0x1f / 255)   # as git.tab.incoming
-OPEN = ("#cf222e", 0x17 / 255)       # a conflict's result not chosen yet, as git.tab.open
+CURRENT, INCOMING, OPEN = "current", "incoming", "open"   # scheme.py's TINTS
 ACTIVE = ("#7350a8", 0.30)
 
 
@@ -382,10 +380,17 @@ class Merge:
     def k(self) -> float:
         return (self.view.em_width() or CHAR) / CHAR
 
-    def tint(self, rgba: Tuple[str, float]) -> str:
-        bg = drawn.hex_rgb(self.view.style().get("background", "#ffffff")[:7])
-        c = drawn.hex_rgb(rgba[0])
-        return "#" + "".join("{:02x}".format(int(round(a * rgba[1] + b * (1 - rgba[1])))) for a, b in zip(c, bg))
+    def tint(self, name) -> str:
+        """scheme.py's tint `name` (or a (color, alpha) pair), mixed over the page."""
+        col = self.col()
+        bg = drawn.hex_rgb(col.bg)
+        if isinstance(name, str):
+            from .scheme import TINTS
+            base, alpha = TINTS[name]
+            c, t = col.base[base], alpha / 255
+        else:
+            c, t = drawn.hex_rgb(name[0]), name[1]
+        return "#" + "".join("{:02x}".format(int(round(a * t + b * (1 - t)))) for a, b in zip(c, bg))
 
     def href(self, fn: Callable[[], None]) -> str:
         key = str(len(self.links))

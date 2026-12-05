@@ -12,13 +12,23 @@ from typing import Optional
 import sublime
 
 FOLDER = "Generated"
-RULES = [
-    {"name": "Git tab added line", "scope": "git.tab.added", "background": "#2da44e26"},
-    {"name": "Git tab deleted line", "scope": "git.tab.deleted", "background": "#cf222e1f"},
-    {"name": "Git tab merge current", "scope": "git.tab.current", "background": "#4f8a3c1f"},
-    {"name": "Git tab merge incoming", "scope": "git.tab.incoming", "background": "#7350a81f"},
-    {"name": "Git tab merge open", "scope": "git.tab.open", "background": "#cf222e17"},
-]
+# Each tint: (scope, the scheme color it is made of, its strength).  The
+# colors are the scheme's own (history.theme_palette); diff.py and merge.py
+# paint the phantoms next to these lines with the same mix.
+TINTS = {
+    "added": ("green", 0x26),
+    "deleted": ("red", 0x1f),
+    "current": ("green", 0x1f),
+    "incoming": ("blue", 0x1f),
+    "open": ("red", 0x17),
+}
+
+
+def rules(view: sublime.View) -> list:
+    from .history import theme_palette
+    pal = theme_palette(view)
+    return [{"name": "Git tab " + name, "scope": "git.tab." + name,
+             "background": pal[color] + "{:02x}".format(alpha)} for name, (color, alpha) in TINTS.items()]
 
 
 def _resource(name: str) -> Optional[str]:
@@ -43,7 +53,7 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
         return None
     if not isinstance(data, dict):
         return None
-    data["rules"] = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")] + RULES
+    data["rules"] = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")] + rules(view)
     name = os.path.basename(res)
     folder = os.path.join(sublime.packages_path(), "User", "Git", FOLDER)
     os.makedirs(folder, exist_ok=True)

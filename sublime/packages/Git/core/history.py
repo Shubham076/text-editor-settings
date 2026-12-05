@@ -63,10 +63,6 @@ CHIP = "#e3e3e3"
 COUNT = "#e5e5e5"
 PURPLE = "#7350a8"
 WHITE = "#ffffff"
-MODIFIED = "#c0893c"
-UNTRACKED = "#97a03e"
-ADDED = "#3f8f3f"
-DELETED = "#c0392b"
 LANES = ["#7a55b4", "#8a9a3d", "#b75db5", "#c19a4b", "#4f86c6", "#3fa39a", "#d06a4c"]
 
 
@@ -790,7 +786,8 @@ class Controller:
                       + cell(icons_w, icons, "right"))
             place(header, 0, gap)
             for i, (letter, path) in enumerate(files):
-                color = MODIFIED if letter == "M" else UNTRACKED if letter == "U" else DELETED if letter in "DC" else ADDED
+                color = (self.col.yellow if letter == "M" else self.col.untracked if letter == "U"
+                         else self.col.red if letter in "DC" else self.col.green)
                 staged = title == "STAGED CHANGES"
                 em = self.history.em_width() or CHAR
                 room = int((cw - 18.5 * k) / em) - 1
@@ -830,19 +827,19 @@ class Controller:
         out.append(self.gap_px(24 * k))
         n = len(files)
         summary = '<span style="color: {};">{} FILE{} CHANGED</span>&nbsp;&nbsp;<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
-            self.col.muted, n, "" if n == 1 else "S", ADDED, added, DELETED, deleted)
+            self.col.muted, n, "" if n == 1 else "S", self.col.green, added, self.col.red, deleted)
         out.append("<div>{}</div>".format(summary))
         stat_w = px(9 * em)
         for status, path, a, d in files:
             out.append(self.gap_px(6 * k) if status == files[0][0] and path == files[0][1] else "")
-            color = MODIFIED if status == "M" else ADDED if status == "A" else DELETED
+            color = self.col.yellow if status == "M" else self.col.green if status == "A" else self.col.red
             name_room = int((cw - 18.5 * k - stat_w) / em) - 1
             row = (cell(px(18.5 * k), '<span style="color: {};">{}</span>'.format(color, status))
                    + cell(cw - px(18.5 * k) - stat_w, '<a href="{}" style="text-decoration: none; color: {};">{}</a>'.format(
                        self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p)), self.col.fg,
                        escape(fit(path, name_room))))
                    + cell(stat_w, '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
-                       ADDED, a, DELETED, d), "right"))
+                       self.col.green, a, self.col.red, d), "right"))
             out.append(self.file_row(row))
         out.append(self.gap_px(30 * k))
         return "".join(out)
@@ -866,6 +863,15 @@ class Colors:
         self.chip = hexc(mixc(drawn.hex_rgb(CHIP_RGBA[0]), bg, CHIP_RGBA[1]))
         self.selected = hexc(mixc(drawn.hex_rgb(SELECTED_RGBA[0]), bg, SELECTED_RGBA[1]))
         self.hover = hexc(mixc(drawn.hex_rgb(HOVER_RGBA[0]), bg, HOVER_RGBA[1]))
+        # The scheme's own green, red, yellow and blue: bases for tints, and
+        # each made readable (4.6:1) for text.
+        pal = theme_palette(view)
+        self.base = {name: drawn.hex_rgb(c) for name, c in pal.items()}
+        self.green = hexc(strong(self.base["green"], bg, 4.6))
+        self.red = hexc(strong(self.base["red"], bg, 4.6))
+        self.yellow = hexc(strong(self.base["yellow"], bg, 4.6))
+        self.blue = hexc(strong(self.base["blue"], bg, 4.6))
+        self.untracked = hexc(strong(mixc(self.base["green"], self.base["yellow"], 0.5), bg, 4.6))
         # Icons and button labels: the text color, darkened (or lightened on a
         # dark page) until it reads at 7:1 on the page.
         self.strong = hexc(strong(fg, bg, 7.0))
@@ -875,12 +881,40 @@ class Colors:
         # color of its own family that reads at 5.5:1 on its fill.
         self.soft = hexc(mixc(fg, bg, 0.12))
         soft = mixc(fg, bg, 0.12)
-        danger = mixc(drawn.hex_rgb("#cf222e"), bg, 0.13)
-        success = mixc(drawn.hex_rgb("#2da44e"), bg, 0.16)
+        danger = mixc(self.base["red"], bg, 0.13)
+        success = mixc(self.base["green"], bg, 0.16)
         self.danger_bg, self.success_bg = hexc(danger), hexc(success)
         self.on_soft = hexc(strong(fg, soft, 7.0))
-        self.on_danger = hexc(strong(drawn.hex_rgb("#cf222e"), danger, 5.5))
-        self.on_success = hexc(strong(drawn.hex_rgb("#1a7f37"), success, 5.5))
+        # Reset All Changes: the pale red fill, the text in the text color.
+        self.on_danger = hexc(strong(fg, danger, 7.0))
+        self.on_success = hexc(strong(self.base["green"], success, 5.5))
+
+
+def theme_palette(view: sublime.View) -> Dict[str, str]:
+    """Green, red, yellow and blue from the color scheme: its diff colors
+    (markup.inserted, markup.deleted, markup.changed) when it has them apart
+    from the text color, else Sublime's names for its colors (greenish,
+    redish, ...), else defaults.  Base colors: Colors makes them readable."""
+    st = view.style()
+    fg = (st.get("foreground") or "#000000")[:7].lower()
+
+    def pick(scopes, names, default: str) -> str:
+        for scope in scopes:
+            c = (view.style_for_scope(scope).get("foreground") or "")[:7].lower()
+            if c and c != fg:
+                return c
+        for name in names:
+            c = (st.get(name) or "")[:7].lower()
+            if c and c != fg:
+                return c
+        return default
+
+    return {
+        "green": pick(("markup.inserted.diff", "markup.inserted"), ("greenish",), "#2da44e"),
+        "red": pick(("markup.deleted.diff", "markup.deleted"), ("redish",), "#cf222e"),
+        "yellow": pick(("markup.changed.diff", "markup.changed"), ("yellowish", "orangish"), "#9a6700"),
+        "blue": pick((), ("bluish", "accent"), "#0969da"),
+    }
 
 
 def _lum(c) -> float:
