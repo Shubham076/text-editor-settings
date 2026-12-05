@@ -895,7 +895,7 @@ class acp_rename_thread(sublime_plugin.WindowCommand):
 
 
 class acp_new_thread(sublime_plugin.WindowCommand):
-    """+ New: pick the agent for the new thread, one of the five."""
+    """+ New: pick the agent for the new thread, one of the six."""
 
     def run(self, title: str = "") -> None:
         items = [sublime.QuickPanelItem(name, detail, "", (sublime.KIND_ID_NAVIGATION, name[0], "agent"))

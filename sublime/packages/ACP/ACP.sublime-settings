@@ -1,15 +1,17 @@
 {
-    // The agent a new thread uses when none is picked: claude, codex, copilot, opencode, local.
+    // The agent a new thread uses when none is picked: claude, codex, copilot, opencode, antigravity, local.
     "default_provider": "claude",
 
     // How each agent is started.  Claude and Codex run Zed's ACP adapters
-    // through npx (downloaded on first use); Copilot and OpenCode speak ACP
+    // through npx (downloaded on first use); Copilot, OpenCode and Antigravity speak ACP
     // themselves.  "env" adds variables for that agent only.
     "providers": {
         "claude": {"command": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"], "env": {}},
         "codex": {"command": ["npx", "-y", "@agentclientprotocol/codex-acp"], "env": {}},
         "copilot": {"command": ["copilot", "--acp"], "env": {}},
         "opencode": {"command": ["opencode", "acp"], "env": {}},
+        // Google Antigravity's CLI.  Sign in once with: agy acp --login
+        "antigravity": {"command": ["agy", "acp"], "env": {}},
 
         // Any server with the OpenAI API (Ollama, LM Studio, llama.cpp, vLLM...).
         // Chat only: it has no tools.

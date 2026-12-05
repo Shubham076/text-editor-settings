@@ -9,7 +9,7 @@ from typing import Dict, List
 
 AGENT = "claude-code"
 
-# The five agents the panel supports: (key, name, what it runs, models).
+# The six agents the panel supports: (key, name, what it runs, models).
 # Model names other than Claude's are placeholders until each agent reports
 # its own list over ACP.
 PROVIDERS = [
@@ -26,6 +26,9 @@ PROVIDERS = [
     ]),
     ("opencode", "OpenCode", "opencode over ACP", [
         ("opencode-default", "Default", "the agent's own default model"),
+    ]),
+    ("antigravity", "Antigravity", "Google Antigravity CLI over ACP (agy acp)", [
+        ("antigravity-default", "Default", "the agent's own default model"),
     ]),
     ("local", "Local", "any server with the OpenAI API (base URL in settings)", [
         ("local-default", "Default", "whatever the server serves"),

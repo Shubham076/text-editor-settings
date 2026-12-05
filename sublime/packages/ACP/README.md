@@ -3,8 +3,8 @@
 A chat panel for agents that speak the [Agent Client Protocol](https://agentclientprotocol.com),
 built to the mock "ACP chat window for Sublime".
 
-Five agents are supported, picked per thread when you start one: **Claude**, **Codex**,
-**Copilot**, **OpenCode** and **Local** (any server with the OpenAI API). The model picker
+Six agents are supported, picked per thread when you start one: **Claude**, **Codex**,
+**Copilot**, **OpenCode**, **Antigravity** and **Local** (any server with the OpenAI API). The model picker
 lists the thread's agent's models.
 
 | Keys | Command | What it does |
@@ -25,6 +25,7 @@ lists the thread's agent's models.
 | Codex | `npx -y @agentclientprotocol/codex-acp` |
 | Copilot | `copilot --acp` |
 | OpenCode | `opencode acp` |
+| Antigravity | `agy acp` (Google's Antigravity CLI; sign in once with `agy acp --login`) |
 | Local | no process: the OpenAI API at `base_url` (`/chat/completions`, streamed); chat only, no tools |
 
 `core/acp.py` runs each agent as one process (shared by all its threads, one ACP session a
@@ -88,7 +89,7 @@ Every message to and from the agents is in `ACP.log` in Sublime's cache folder
 `alt+t` (or `‹` in the row over the input box, next to `+` for a new thread) turns the
 panel into its thread list: a phantom with the threads grouped Pinned, Today, Yesterday, Earlier, the
 selected one on a grey band. The lists have no input box (the buffer is one empty line, no
-cursor); `↑↓` move and `enter` opens the selected thread. **+ New** asks which of the five agents the thread is for.
+cursor); `↑↓` move and `enter` opens the selected thread. **+ New** asks which of the six agents the thread is for.
 "ACP: Threads (Quick Panel)" is the same list in Sublime's quick panel.
 
 ## How the panel is built

@@ -4,7 +4,7 @@ as one JSON object a line over its stdin and stdout.
 
     Connection   the process and the JSON-RPC plumbing (ids, replies,
                  requests and notifications from the agent)
-    Agent        one ACP agent (Claude, Codex, Copilot, OpenCode):
+    Agent        one ACP agent (Claude, Codex, Copilot, OpenCode, Antigravity):
                  initialize once, then sessions, prompts, cancel, modes
     LocalAgent   the "Local" provider: no ACP agent exists for a plain
                  OpenAI-compatible server, so this speaks its HTTP API and
@@ -52,7 +52,7 @@ def main(fn: Callable, *args) -> None:
 
 # The environment of a login shell ----------------------------------------
 # Sublime started from the Dock has the system PATH only: no nvm, Homebrew or
-# ~/.local/bin, where npx, copilot and opencode live.
+# ~/.local/bin, where npx, copilot, opencode and agy live.
 
 _shell_env: Optional[Dict[str, str]] = None
 
@@ -480,6 +480,7 @@ DEFAULT_COMMANDS = {
     "codex": ["npx", "-y", "@agentclientprotocol/codex-acp"],
     "copilot": ["copilot", "--acp"],
     "opencode": ["opencode", "acp"],
+    "antigravity": ["agy", "acp"],
 }
 
 
