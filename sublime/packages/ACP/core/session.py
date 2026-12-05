@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 
 import sublime
 
-from . import acp, dummy, tools
+from . import acp, dummy, store, tools
 
 STATUS_GLYPH = {"pending": "·", "in_progress": "…", "completed": "✓", "failed": "✕"}
 
@@ -91,6 +91,19 @@ class Client:
             servers, skipped = mcp_servers(window, agent)
             if skipped:
                 note(thread, "{} cannot use HTTP/SSE MCP servers; left out: {}".format(agent.name, ", ".join(skipped)), "warn")
+            resume = thread.get("resume_id")
+            if resume and hasattr(agent, "caps") and agent.caps().get("loadSession"):
+                # A thread from disk: the agent's own session again, history
+                # and all.  It replays that history as session/update; the
+                # thread already shows it, so the replay is skipped.
+                thread["_replaying"] = True
+                self.sessions[resume] = (wid, thread)
+                agent.load_session(resume, cwd, servers, lambda r, e: self._loaded(wid, thread, agent, resume, cwd, servers, r, e))
+                return
+            if resume:
+                thread["resume_id"] = None
+                if any(m["kind"] == "user" for m in thread["messages"]):
+                    note(thread, "{} can't resume its earlier session: this is a new one, without the messages above.".format(agent.name), "muted")
             agent.new_session(cwd, servers, lambda r, e: self._session(wid, thread, agent, r, e))
         agent.ensure(cwd, started)
 
@@ -111,10 +124,29 @@ class Client:
         thread["conn"] = "ready"
         self.sessions[sid] = (wid, thread)
         read_modes_models(thread, result)
+        if getattr(agent, "key", "") == "local" and hasattr(agent, "histories"):
+            # Local keeps the conversation itself: give it the thread's.
+            agent.histories[sid] = [{"role": "user" if m["kind"] == "user" else "assistant", "content": m["text"]}
+                                    for m in thread["messages"] if m["kind"] in ("user", "agent") and m.get("text")]
+        store.save(thread)
         waiting, thread["_waiting"] = thread.get("_waiting", []), []
         for fn in waiting:
             fn()
         self.redraw(wid)
+
+    def _loaded(self, wid: int, thread: Dict, agent, sid: str, cwd: str, servers, result, err) -> None:
+        thread["_replaying"] = False
+        if err:
+            # The agent no longer has it: a new session instead.
+            self.sessions.pop(sid, None)
+            thread["resume_id"] = None
+            note(thread, "{} couldn't resume its earlier session ({}): this is a new one.".format(agent.name, err), "muted")
+            agent.new_session(cwd, servers, lambda r, e: self._session(wid, thread, agent, r, e))
+            return
+        result = dict(result or {})
+        result["sessionId"] = sid
+        thread["resume_id"] = None
+        self._session(wid, thread, agent, result, None)
 
     def _fail(self, wid: int, thread: Dict, text: str) -> None:
         thread["conn"] = "failed"
@@ -168,6 +200,7 @@ class Client:
         for m in thread["messages"]:
             if m["kind"] == "permission" and not m.get("state"):
                 m["state"] = "expired"
+        store.touch(thread)
         self.redraw(wid)
 
     def cancel(self, thread: Dict) -> None:
@@ -191,11 +224,13 @@ class Client:
         chosen = next((o for o in m.get("options", []) if o.get("optionId") == option_id), {})
         m["state"] = chosen.get("kind") or "selected"
         m["chosen"] = chosen.get("name") or option_id
+        store.save(thread)
 
     def choose_model(self, window: sublime.Window, thread: Dict, model_id: str) -> None:
         agent = self.agent(thread.get("provider", "claude"))
         sid = thread.get("session_id")
         thread["model"] = model_id
+        store.save(thread)
         if not sid:
             return
         via = thread.get("model_via", "set_model")
@@ -208,6 +243,7 @@ class Client:
     def choose_mode(self, window: sublime.Window, thread: Dict, mode_id: str) -> None:
         agent = self.agent(thread.get("provider", "claude"))
         thread["mode"] = mode_id
+        store.save(thread)
         if thread.get("session_id"):
             agent.set_mode(thread["session_id"], mode_id,
                            lambda r, e: e and note(thread, "Could not switch the mode: {}".format(e), "error"))
@@ -219,7 +255,10 @@ class Client:
         if not hit:
             return
         wid, thread = hit
+        if thread.get("_replaying"):
+            return
         apply_update(thread, update)
+        store.save_later(thread)
         self.redraw(wid)
 
     def agent_request(self, agent, rid: Any, method: str, params: Dict) -> None:

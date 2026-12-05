@@ -162,7 +162,8 @@ def snippet(t: Dict) -> str:
     for m in reversed(t["messages"]):
         if m["kind"] in ("user", "agent"):
             who = "you" if m["kind"] == "user" else provider(t.get("provider", "claude"))[1].lower()
-            return "{}: {}".format(who, m["text"].replace("`", "").splitlines()[0])
+            first = next((l for l in m["text"].splitlines() if l.strip()), "")
+            return "{}: {}".format(who, first.replace("`", "").replace("**", "").lstrip("#>-* ").strip())
     return "empty"
 
 

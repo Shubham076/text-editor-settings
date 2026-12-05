@@ -287,6 +287,9 @@ class Agent:
     def new_session(self, cwd: str, mcp_servers: List[Dict], cb: Callable[[Any, Optional[RpcError]], None]) -> None:
         self.conn.request("session/new", {"cwd": cwd, "mcpServers": mcp_servers}, cb)
 
+    def load_session(self, session_id: str, cwd: str, mcp_servers: List[Dict], cb) -> None:
+        self.conn.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers}, cb)
+
     def authenticate(self, method_id: str, cb) -> None:
         self.conn.request("authenticate", {"methodId": method_id}, cb)
 

@@ -118,4 +118,17 @@ up to the mock's 760px, by setting the view's `margin`.
 ACP tabs never come back by themselves: when the package loads (a restart restoring the
 session, or saving `acp.py`), on Quick Switch Project, when a project loads, and when a
 window closes, any ACP tab is closed and its column taken away, the layout as it was.
-`ctrl+\` opens the panel again (threads live in memory and start fresh after a restart).
+`ctrl+\` opens the panel again.
+
+## Threads are kept
+
+Each thread is a JSONL file in `Packages/User/ACP/threads/` (this machine only, not in a
+settings repo): line one is the thread (name, agent, model, mode, project folder, times, the
+agent's session id), each next line a message. It is written after you send, when a reply
+ends, on rename and on model, mode or permission changes, and a few seconds after streamed
+updates; deleting a thread deletes its file; an empty new thread is never written. The
+thread list shows the window's project's threads (by its first folder), newest first, its
+times and day groups from the files. Sending in an old thread resumes the agent's own
+session with ACP's `session/load` when the agent supports it (the history it replays is
+not shown twice); otherwise a new session starts, and the panel says the agent does not
+have the earlier messages. Local is handed the thread's messages itself.

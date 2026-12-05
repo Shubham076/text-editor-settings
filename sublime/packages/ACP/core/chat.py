@@ -28,7 +28,7 @@ import sublime_plugin
 
 from . import dummy, render, scheme
 from .session import client
-from . import mcpfile
+from . import mcpfile, store
 from .colors import Colors
 
 SETTING = "acp.chat"
@@ -64,7 +64,8 @@ def state_for(window: sublime.Window) -> Dict:
     st = states.get(window.id())
     if st is None:
         demo = sublime.load_settings("ACP.sublime-settings").get("demo_threads", False)
-        st = states[window.id()] = {"threads": dummy.threads() if demo else [], "current": 0}
+        threads = dummy.threads() if demo else store.load_all(window.folders()[0] if window.folders() else None)
+        st = states[window.id()] = {"threads": threads, "current": 0}
     return st
 
 
@@ -180,7 +181,7 @@ class Panel:
         if not st["threads"]:
             key = sublime.load_settings("ACP.sublime-settings").get("default_provider", "claude")
             # No agent starts here: the first message (or + New) starts it.
-            st["threads"].append(dummy.new_thread(key))
+            st["threads"].append(self.fresh_thread(key))
             st["current"] = 0
         st["current"] = max(0, min(st["current"], len(st["threads"]) - 1))
         return st["threads"][st["current"]]
@@ -359,6 +360,15 @@ class Panel:
 
     # The thread list
 
+    def fresh_thread(self, provider_key: str, title: str = "") -> Dict:
+        """A new thread for this window's project (written to disk once
+        something is said in it)."""
+        t = dummy.new_thread(provider_key, title)
+        folders = self.window.folders()
+        t["cwd"] = folders[0] if folders else None
+        store.stamp(t)
+        return t
+
     def rows(self) -> List[Dict]:
         """The threads the search lets through, grouped as listed."""
         q = self.query.lower()
@@ -368,8 +378,10 @@ class Panel:
             if q and q not in (t["title"] + " " + snip).lower():
                 continue
             n = len([m for m in t["messages"] if m["kind"] in ("user", "agent")])
-            out.append({"index": i, "title": t["title"], "when": "current" if i == self.state["current"] else t["when"],
-                        "snippet": snip, "group": dummy.group_of(t),
+            when = store.when_text(t.get("updated")) if "updated" in t else t.get("when", "")
+            group = store.group_of(t) if "updated" in t else dummy.group_of(t)
+            out.append({"index": i, "title": t["title"], "when": "current" if i == self.state["current"] else when,
+                        "snippet": snip, "group": group,
                         "meta": "{} · {} · {} msgs".format(agent_name(t), t["model"], n)})
         order = {g: k for k, g in enumerate(dummy.GROUPS)}
         out.sort(key=lambda r: order[r["group"]])
@@ -436,6 +448,7 @@ class Panel:
             client.cancel(t)
         if t.get("session_id"):
             client.sessions.pop(t["session_id"], None)
+        store.delete(t)
         del st["threads"][i]
         if not st["threads"]:
             st["threads"].append(dummy.new_thread())
@@ -445,7 +458,7 @@ class Panel:
 
     def new_thread(self, provider_key: str, title: str = "") -> None:
         self.save_draft()
-        self.state["threads"].insert(0, dummy.new_thread(provider_key, title))
+        self.state["threads"].insert(0, self.fresh_thread(provider_key, title))
         self.state["current"] = 0
         self.mode = "chat"
         # Start its agent and session now, so the first message goes out at once.
@@ -639,6 +652,8 @@ class Panel:
             t["title"] = title_from(text) or t["title"]
         t["messages"].append({"kind": "user", "text": text})
         context, t["context"] = t["context"], []
+        t["draft"] = ""
+        store.touch(t)
         self.set_composer("")
         client.send(self.window, t, text, context)
         self.draw(scroll=True)
@@ -869,6 +884,7 @@ class acp_rename_thread(sublime_plugin.WindowCommand):
             if name:
                 t["title"] = name
                 t["renamed"] = True   # the first message no longer names it
+                store.touch(t)
             p.draw()
             self.window.focus_view(p.view)
         v = self.window.show_input_panel("Thread name:", t["title"], done, None, lambda: self.window.focus_view(p.view))
