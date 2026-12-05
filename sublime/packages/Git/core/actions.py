@@ -142,6 +142,35 @@ def commit(window: sublime.Window, repo: str) -> None:
     window.show_input_panel("Commit message:", "", done, None, None)
 
 
+def stash_push(window: sublime.Window, repo: str) -> None:
+    """Every change, new files too, put away under a message."""
+    if not Git(repo).run("status", "--porcelain").strip():
+        sublime.status_message("Nothing to stash")
+        return
+
+    def done(message: str) -> None:
+        def steps(g: Git) -> str:
+            args = ["stash", "push", "--include-untracked"]
+            if message.strip():
+                args += ["-m", message.strip()]
+            g.run(*args, check=True)
+            return "Stashed"
+        run(window, repo, steps)
+    window.show_input_panel("Stash message:", "", done, None, None)
+
+
+def stash(window: sublime.Window, repo: str, what: str, name: str, message: str = "") -> None:
+    """Pop, apply or drop the stash `name` (stash@{n}); drop asks first."""
+    if what == "drop" and not sublime.ok_cancel_dialog(
+            "Drop {}?\n\n{}\n\nIts changes are gone for good.".format(name, message), "Drop"):
+        return
+
+    def steps(g: Git) -> str:
+        g.run("stash", what, "-q", name, check=True)
+        return {"pop": "Popped ", "apply": "Applied ", "drop": "Dropped "}[what] + name
+    run(window, repo, steps)
+
+
 def remote(window: sublime.Window, repo: str, what: str) -> None:
     def steps(g: Git) -> str:
         if what == "push":

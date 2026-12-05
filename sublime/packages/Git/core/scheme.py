@@ -53,10 +53,89 @@ def _resource(name: str) -> Optional[str]:
     return found[0] if found else None
 
 
+def current_base() -> str:
+    """The color scheme Sublime shows now: the resolved one when the
+    preference is "auto" (following the system's light or dark mode)."""
+    try:
+        resolved = sublime.ui_info()["color_scheme"]["resolved_value"]
+        if resolved:
+            return resolved
+    except Exception:
+        pass
+    return sublime.load_settings("Preferences.sublime-settings").get("color_scheme") or ""
+
+
+def base_for(window: Optional[sublime.Window]) -> str:
+    """The scheme a view of `window` shows: its project's setting if it has
+    one, else the global one (resolved when it is "auto")."""
+    if window:
+        project = (window.project_data() or {}).get("settings", {}).get("color_scheme")
+        if project and project != "auto":
+            return project
+    return current_base()
+
+
+# Theme changes: one listener for the package, no polling.  The Preferences'
+# color_scheme, light_color_scheme, dark_color_scheme and theme are watched;
+# a project's own scheme and the system's light or dark mode (with "auto")
+# have no event of their own, so the Git views also check when one of them
+# is activated, a project loads or a project file is saved (history.py).
+
+WATCH_KEY = "git_tab.theme"
+
+
+def watch() -> None:
+    prefs = sublime.load_settings("Preferences.sublime-settings")
+    prefs.clear_on_change(WATCH_KEY)
+    prefs.add_on_change(WATCH_KEY, lambda: sublime.set_timeout(refresh_theme, 200))
+
+
+def unwatch() -> None:
+    sublime.load_settings("Preferences.sublime-settings").clear_on_change(WATCH_KEY)
+
+
+def refresh_theme(window: Optional[sublime.Window] = None) -> None:
+    """Bring every Git view (of `window`, or of all windows) to the scheme it
+    should show now, each once, all in one pass."""
+    from . import diff, history, merge
+    for w in ([window] if window else sublime.windows()):
+        base = base_for(w)
+        c = history.controllers.get(w.id())
+        if c and c.history.is_valid():
+            c.retheme()
+        for v in w.views():
+            if v.settings().get("git_tab.base_scheme") in (None, base):
+                continue
+            changes = diff.controllers.get(v.id())
+            if changes:
+                changes.retheme()
+            m = merge.controllers.get(v.id())
+            if m:
+                m.retheme()
+
+
+def apply_scheme(view: sublime.View, then=None) -> None:
+    """Give `view` a fresh copy of the scheme shown now (after a theme or
+    scheme change): back to the user's scheme for a moment, so the palette is
+    read from it, then the copy with our rules."""
+    view.settings().erase("color_scheme")
+
+    def later() -> None:
+        if not view.is_valid():
+            return
+        path = scheme_with_rules(view)
+        if path:
+            view.settings().set("color_scheme", path)
+        if then:
+            then()
+    sublime.set_timeout(later, 150)
+
+
 def scheme_with_rules(view: sublime.View) -> Optional[str]:
     """A scheme path for `view`: the user's, with RULES, or None (a .tmTheme)."""
-    base = view.settings().get("color_scheme") or sublime.load_settings(
-        "Preferences.sublime-settings").get("color_scheme")
+    # The scheme the window shows, not the view's own setting (which may be a copy).
+    base = base_for(view.window())
+    view.settings().set("git_tab.base_scheme", base)
     if not base or base.endswith(".tmTheme"):
         return None
     res = _resource(base)

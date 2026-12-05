@@ -6,6 +6,11 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
 - **Git: Open History**: the history on the left, the panel on the right.
   "Uncommitted changes" shows what is staged and what is not; a commit shows
   its files.  Clicking a file opens it in the Changes tab.
+- **History | Stashes**, the switch above the history: Stashes lists the
+  stashes; one shows its message, branch and base commit, Pop / Apply / Drop
+  (Drop asks first) and its files, each opening its diff in the Changes tab.
+  **Git: Stashes** opens it; the archive icon on CHANGES (or **Git: Stash
+  Changes**) stashes everything, new files too.
 - **Git: Changes** / **Git: Staged Changes**: the Changes tab on its own.
 - A file under MERGE CONFLICTS opens the **Merge** tab: 3-way (Current |
   Result | Incoming side by side; → takes the current side, ← the incoming
@@ -13,7 +18,7 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
   conflict).  Apply writes the result and stages the file once no conflict
   is left.
 
-opt+g (alt+g) opens the history, or closes it when it is open.  Keys in the history: up/down, j/k, page up/down.  In the Changes tab: n/p or
+opt+g (alt+g) opens the history, or closes it when it is open.  Keys in the history: up/down, j/k, page up/down; tab switches History and Stashes (h, s pick one).  In the Changes tab: n/p or
 ]/[ for the next and previous block, enter to open the file at that line, r to
 read the repository again.
 

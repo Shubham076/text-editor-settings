@@ -38,8 +38,6 @@ SETTING = "git_tab.changes"
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
 PILL_ICON = 13.0     # in the box on a changed line: no taller than the text
-ACTIVE = ("#7350a8", 0.22)      # a pressed toggle
-FILE_HEADER = ("#7350a8", 0.10)
 # The numbers beside a line are tinted as the line is (scheme.py's TINTS).
 ADDED_GUTTER = ADDED_LINE = "added"
 DELETED_GUTTER = DELETED_LINE = "deleted"
@@ -172,7 +170,8 @@ def pairs(lines: List[Tuple[str, str]]):
 
 
 def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[str] = None,
-                 staged: bool = False, commit: Optional[str] = None) -> None:
+                 staged: bool = False, commit: Optional[str] = None, label: Optional[str] = None) -> None:
+    """`label` names a commit that is not one of the history's (a stash: stash@{0})."""
     view = next((v for v in window.views() if v.settings().get(SETTING)), None)
     if view is None:
         window.focus_group(group)
@@ -206,6 +205,7 @@ def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[s
     c.repo = repo
     c.staged = staged
     c.commit = commit
+    c.label = label
     c.path = path
     c.one = path is not None
     c.load(top=True)
@@ -282,6 +282,7 @@ class Changes:
         self.repo = ""
         self.staged = False
         self.commit: Optional[str] = None
+        self.label: Optional[str] = None
         self.path: Optional[str] = None
         self.one = True
         self.files: Optional[List[FileDiff]] = None
@@ -297,6 +298,7 @@ class Changes:
         self.left_phantoms: Optional[sublime.PhantomSet] = None
         self.syncing = False
         self.last_y = (-1.0, -1.0)
+        self.rescheming = False
 
     @property
     def read_only(self) -> bool:
@@ -308,35 +310,78 @@ class Changes:
         sublime.set_timeout_async(lambda: self._load(top))
 
     def _load(self, top: bool) -> None:
+        """The diff and the list of files, read with as few git runs as can
+        be, side by side: one git status (staged, not staged, new and
+        conflicted files at once) and the diff itself."""
+        import threading
         git = Git(self.repo)
-        base = ["diff", "--no-color", "--no-ext-diff", "-U3", "--find-renames"]
-        if self.commit:
-            base = ["show", "--format=", "--no-color", "--no-ext-diff", "-U3", "--find-renames",
-                    "--first-parent", "-m", self.commit]
-            names = git.run("show", "--format=", "--name-only", "--first-parent", "-m", self.commit).split("\n")
-        else:
-            if self.staged:
-                base.append("--cached")
-            names = git.run(*(["diff", "--name-only"] + (["--cached"] if self.staged else []))).split("\n")
-            if not self.staged:
-                names += git.run("ls-files", "--others", "--exclude-standard").split("\n")
-        names = sorted({n for n in names if n}, key=str.lower)
-        if self.path and self.path not in names and names:
-            self.path = names[0] if self.one else self.path
         only = [self.path] if self.one and self.path else []
-        files = parse_diff(git.run(*base, *(["--"] + only if only else [])))
+        out: Dict[str, str] = {}
+
+        def run(key: str, *args: str) -> None:
+            out[key] = git.run(*args)
+
+        jobs = []
+        if self.commit:
+            jobs.append(("diff", ["show", "--format=", "--no-color", "--no-ext-diff", "-U3", "--find-renames",
+                                  "--first-parent", "-m", self.commit] + (["--"] + only if only else [])))
+            jobs.append(("names", ["show", "--format=", "--name-only", "--first-parent", "-m", self.commit]))
+        else:
+            jobs.append(("diff", ["diff", "--no-color", "--no-ext-diff", "-U3", "--find-renames"]
+                         + (["--cached"] if self.staged else []) + (["--"] + only if only else [])))
+            jobs.append(("status", ["status", "--porcelain=v1", "-z", "--untracked-files=all"]))
+        threads = [threading.Thread(target=run, args=(key, *args)) for key, args in jobs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        untracked: List[str] = []
+        conflicts: List[str] = []
+        if self.commit:
+            names = out.get("names", "").split("\n")
+        else:
+            staged, changed = [], []
+            items = out.get("status", "").split("\0")
+            i = 0
+            while i < len(items):
+                item = items[i]
+                i += 1
+                if len(item) < 4:
+                    continue
+                x, y, path = item[0], item[1], item[3:]
+                if x in "RC":
+                    i += 1      # the name it had
+                if x == "?":
+                    untracked.append(path)
+                elif x + y in ("DD", "AU", "UD", "UA", "DU", "AA", "UU"):
+                    conflicts.append(path)
+                else:
+                    if x != " ":
+                        staged.append(path)
+                    if y != " ":
+                        changed.append(path)
+            names = staged if self.staged else changed + conflicts + untracked
+        names = sorted({n for n in names if n}, key=str.lower)
+        if self.path and self.path not in names and names and self.one:
+            # The file is no longer in this list (staged, say): the first that is.
+            self.path = names[0]
+            only = [self.path]
+            args = jobs[0][1]
+            if "--" in args:
+                args = args[:args.index("--")]
+            out["diff"] = git.run(*args, "--", self.path)
+        files = parse_diff(out.get("diff", ""))
         if not self.staged and not self.commit:
             # A conflicted file's diff is a combined one: show it against HEAD,
             # its conflict markers and all.
-            conflicts = [n for n in git.run("diff", "--name-only", "--diff-filter=U").split("\n") if n]
             if only:
                 conflicts = [c for c in conflicts if c in only]
+                untracked = [u for u in untracked if u in only]
             if conflicts:
                 files = [f for f in files if f.path not in conflicts]
                 files += [f._replace(conflicted=True) for f in parse_diff(
                     git.run("diff", "--no-color", "--no-ext-diff", "-U3", "HEAD", "--", *conflicts))]
-            untracked = set(git.run("ls-files", "--others", "--exclude-standard", "-z", *(["--"] + only if only else []))
-                            .split("\0")) - {""}
             files += [untracked_diff(self.repo, p) for p in sorted(untracked)]
         files.sort(key=lambda f: f.path.lower())
         sublime.set_timeout(lambda: self._show(files, names, top))
@@ -347,7 +392,7 @@ class Changes:
         self.files = files
         self.names = names
         title = os.path.basename(self.path) if self.one and self.path else "Changes"
-        self.view.set_name(("Commit " + self.commit[:8] + ": " if self.commit else "") + title
+        self.view.set_name(((self.label or "Commit " + self.commit[:8]) + ": " if self.commit else "") + title
                            if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
         # One syntax per view: one file shows in its own (Python for a .py
         # and so on), every file together as plain text; inside the Changes
@@ -369,7 +414,7 @@ class Changes:
             self.ticking = True
             sublime.set_timeout(self._tick, 600)
 
-    def _assign_syntax(self, view: sublime.View) -> None:
+    def _assign_syntax(self, view: sublime.View, waited: bool = False) -> None:
         """The Changes syntax, once Sublime has read the file just written."""
         path = getattr(self, "syntax_path", None)
         if not path or view.settings().get("syntax") == path:
@@ -377,12 +422,28 @@ class Changes:
         syntax = sublime.syntax_from_path(path)
         if syntax:
             view.assign_syntax(syntax)
-            # A syntax that loads after the first drawing takes its phantoms
-            # with it: draw again.
-            if self.files is not None:
+            # A syntax file Sublime only just read loads after the first
+            # drawing and takes its phantoms with it: draw again then (only).
+            if waited and self.files is not None:
                 sublime.set_timeout(lambda: self.view.is_valid() and self.draw(), 150)
         else:
-            sublime.set_timeout(lambda: view.is_valid() and self._assign_syntax(view), 200)
+            sublime.set_timeout(lambda: view.is_valid() and self._assign_syntax(view, waited=True), 200)
+
+    def retheme(self) -> None:
+        """The theme or the color scheme changed (scheme.refresh_theme): a
+        fresh copy of the scheme for each side, then one drawing."""
+        if self.rescheming:
+            return
+        from .scheme import apply_scheme
+        self.rescheming = True
+
+        def done() -> None:
+            self.rescheming = False
+            if self.files is not None and self.view.is_valid():
+                self.draw()
+        if self.left and self.left.is_valid():
+            apply_scheme(self.left)
+        apply_scheme(self.view, done)
 
     def _tick(self) -> None:
         if not self.view.is_valid():
@@ -436,7 +497,7 @@ class Changes:
         col = self.col()
         bg, fg = {
             "success": (col.success_bg, col.on_success),
-            "primary": ("#7350a8", "#ffffff"),
+            "primary": (col.primary, col.on_primary),
         }.get(kind, (col.soft, col.on_soft))
         # The border is the fill: the button keeps the size it had with an outline.
         return ('<a href="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
@@ -759,7 +820,7 @@ class Changes:
         n = len(self.names)
         added = sum(f.added for f in files)
         deleted = sum(f.deleted for f in files)
-        where = "commit " + self.commit[:8] if self.commit else "staged" if self.staged else "not staged"
+        where = (self.label or "commit " + self.commit[:8]) if self.commit else "staged" if self.staged else "not staged"
         if self.one and self.path in self.names:
             what = "{} of {} file{}, {}".format(self.names.index(self.path) + 1, n, "" if n == 1 else "s", where)
         else:
@@ -818,7 +879,7 @@ class Changes:
         stats_w = px(12 * em)
         room = int((W - stats_w - 130 * k) / em)
         return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};">{l}{r}</div>').format(
-            w=W - px(8 * k), p=px(5 * k), pl=px(8 * k), bg=self.tint(FILE_HEADER),
+            w=W - px(8 * k), p=px(5 * k), pl=px(8 * k), bg=self.col().file_header,
             l=cell(W - stats_w - px(16 * k), '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(
                 col.fg, nb(fit(name, room)), "".join(icons))),
             r=cell(stats_w, stats, "right"))

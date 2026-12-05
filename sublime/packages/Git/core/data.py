@@ -6,6 +6,7 @@ selected.
 """
 from __future__ import annotations
 import os
+import re
 from typing import List, Optional, Tuple
 
 import sublime
@@ -67,7 +68,31 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
     def load_files(h: str) -> List[Tuple[str, str, int, int]]:
         return files_of(r, h)
 
-    return Data(branch, upstream, staged, changes, commits, head if head in known else "", load_files, repo)
+    return Data(branch, upstream, staged, changes, commits, head if head in known else "", load_files, repo,
+                stashes(r))
+
+
+STASH_SUBJECT = re.compile(r"^(?:WIP on|On) ([^:]+): (.*)$", re.S)
+
+
+def stashes(r: Reader) -> List[Commit]:
+    """The stashes, newest first, as commits: the subject its message, the
+    author the branch it was made on, refs its name (stash@{n}), parents the
+    commit it was made from."""
+    out = r.run("stash", "list", "--format=%H" + SEP + "%gd" + SEP + "%gs" + SEP + "%ar" + SEP + "%P" + END)
+    found: List[Commit] = []
+    for record in out.split(END):
+        parts = record.strip("\n").split(SEP)
+        if len(parts) < 5 or len(parts[0]) != 40:
+            continue
+        h, name, subject, age, parents = parts[:5]
+        m = STASH_SUBJECT.match(subject)
+        branch, message = (m.group(1), m.group(2)) if m else ("", subject)
+        if subject.startswith("WIP on ") and " " in message:
+            # git's own message, "<short hash> <subject>": the subject, marked WIP.
+            message = "WIP: " + message.split(" ", 1)[1]
+        found.append(Commit(h, message.strip(), branch, age, tuple(parents.split()[:1]), (name,)))
+    return found
 
 
 def status(r: Reader) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:

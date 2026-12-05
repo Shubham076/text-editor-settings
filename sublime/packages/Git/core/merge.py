@@ -40,7 +40,6 @@ SETTING = "git_tab.merge"
 SIDE_SETTING = "git_tab.merge_side"
 ICON = 17.0
 CURRENT, INCOMING, OPEN = "current", "incoming", "open"   # scheme.py's TINTS
-ACTIVE = ("#7350a8", 0.30)
 
 
 # The file
@@ -206,6 +205,7 @@ class Merge:
         self.last_y: Tuple[float, ...] = ()
         self.width = 0
         self.widths: Tuple[int, ...] = ()
+        self.rescheming = False
         prefs = sublime.load_settings("Preferences.sublime-settings")
         self.pad = int(prefs.get("line_padding_top", 0) or 0) + int(prefs.get("line_padding_bottom", 0) or 0)
         view.settings().set(SETTING, True)
@@ -421,14 +421,14 @@ class Merge:
 
     def icon(self, name: str, title: str, fn: Callable[[], None], active: bool = False) -> str:
         col = self.col()
-        bg = " background-color: {};".format(self.tint(ACTIVE)) if active else ""
+        bg = " background-color: {};".format(col.active) if active else ""
         return ('<a href="{}" title="{}" style="text-decoration: none; padding: {}px {}px; border-radius: {}px;{}">{}</a>'
                 .format(self.href(fn), escape(title, quote=True), px(3 * self.k), px(5 * self.k), px(4 * self.k), bg,
                         self.img(name, col.strong)))
 
     def button(self, label: str, fn: Callable[[], None], kind: str = "soft", title: str = "") -> str:
         col = self.col()
-        bg, fg = {"primary": ("#7350a8", "#ffffff")}.get(kind, (col.soft, col.on_soft))
+        bg, fg = {"primary": (col.primary, col.on_primary)}.get(kind, (col.soft, col.on_soft))
         return ('<a href="{}" title="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
                 ' border-radius: {}px; padding: {}px {}px;">{}</a>'.format(
                     self.href(fn), escape(title or label, quote=True), fg, bg, bg, px(4 * self.k), px(3 * self.k),
@@ -777,6 +777,23 @@ class Merge:
         right = open_html + "&nbsp;" + self.button("Apply", self.apply, "primary")
         right_w = int((btn_w("Open file") if open_text else icon_w) + btn_w("Apply") + em)
         return self._bar(self.view, left, right, right_w)
+
+    def retheme(self) -> None:
+        """The theme or the color scheme changed (scheme.refresh_theme): fresh
+        copies for the panes, then one drawing."""
+        if self.rescheming:
+            return
+        from .scheme import apply_scheme
+        self.rescheming = True
+
+        def done() -> None:
+            self.rescheming = False
+            if self.view.is_valid():
+                self.draw(keep_position=True)
+        for v in (self.left, self.right):
+            if v and v.is_valid():
+                apply_scheme(v)
+        apply_scheme(self.view, done)
 
     def undo(self, index: int) -> None:
         self.choice.pop(index, None)

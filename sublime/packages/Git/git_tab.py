@@ -19,3 +19,13 @@ for _name in [m for m in sys.modules if m.startswith(__package__ + ".core")]:
 from .core.history import *  # noqa: F401, F403, E402
 from .core.diff import *  # noqa: F401, F403, E402
 from .core.merge import *  # noqa: F401, F403, E402
+
+
+def plugin_loaded() -> None:
+    from .core import scheme
+    scheme.watch()
+
+
+def plugin_unloaded() -> None:
+    from .core import scheme
+    scheme.unwatch()

@@ -1,6 +1,8 @@
 [
     { "caption": "Git: Open History", "command": "git_tab_open_history" },
     { "caption": "Git: Toggle History", "command": "git_tab_toggle" },
+    { "caption": "Git: Stashes", "command": "git_tab_mode", "args": { "mode": "stashes" } },
+    { "caption": "Git: Stash Changes", "command": "git_tab_stash" },
     { "caption": "Git: Changes", "command": "git_tab_changes" },
     { "caption": "Git: Staged Changes", "command": "git_tab_changes", "args": { "staged": true } },
 ]

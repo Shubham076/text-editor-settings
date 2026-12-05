@@ -26,6 +26,8 @@ __all__ = (
     "git_tab_toggle",
     "git_tab_open_history",
     "git_tab_select",
+    "git_tab_mode",
+    "git_tab_stash",
     "GitTabListener",
 )
 
@@ -53,19 +55,6 @@ GAP = 7.5
 RADIUS = 5.0
 
 # Colors, as the screenshot has them.
-BG = "#fcfcfc"
-FG = "#2b2b2b"
-MUTED = "#707070"
-PLACEHOLDER = "#8c8c8c"
-BORDER = "#dcdcdc"
-BOX_BG = "#ffffff"
-BUTTON_BG = "#f8f8f8"
-SELECTED = "#d1c7e2"
-HOVER = "#e8e8e8"
-CHIP = "#e3e3e3"
-COUNT = "#e5e5e5"
-PURPLE = "#7350a8"
-WHITE = "#ffffff"
 LANES = ["#7a55b4", "#8a9a3d", "#b75db5", "#c19a4b", "#4f86c6", "#3fa39a", "#d06a4c"]
 
 
@@ -83,6 +72,8 @@ class Commit(NamedTuple):
 
 
 UNCOMMITTED = "uncommitted"
+NO_STASHES = "no-stashes"
+TOP = 1                 # the History / Stashes switch: the history's first line
 
 
 class Data(NamedTuple):
@@ -96,6 +87,7 @@ class Data(NamedTuple):
     head: str                           # the commit "Uncommitted changes" sits on
     load_files: Optional[object] = None # commit -> files, when not in the commit
     repo: str = ""
+    stashes: Tuple[Commit, ...] = ()    # data.stashes: a stash as a commit
 
 
 def graph(commits: List[Commit], mid: float = 0.5, bg: str = "#ffffff") -> List[Tuple[tuple, ...]]:
@@ -157,7 +149,7 @@ def lane_color(i: int) -> str:
 # Tints laid over the editor's own background, and the editor's colors for
 # everything else: the views keep the user's color scheme, GitSavvy's theme
 # generator adds these rules to it.
-SELECTED_RGBA = ("#7350a8", 0.30)
+SELECTED_RGBA = ("#7350a8", 0.30)     # the strength; the color is the theme's accent
 HOVER_RGBA = ("#808080", 0.14)
 CHIP_RGBA = ("#808080", 0.20)
 
@@ -166,7 +158,6 @@ def rgba(color: str, alpha: float) -> str:
     return color + "{:02x}".format(int(round(alpha * 255)))
 
 
-MUTED_FG = "#80808b"
 
 
 VIEW_SETTINGS = {
@@ -271,6 +262,30 @@ def open_tab(window: sublime.Window, data: Data) -> None:
     hide_minimap(window)
 
 
+class git_tab_mode(WindowCommand):
+    """The Git tab's left side: "history", "stashes", or "toggle"."""
+
+    def run(self, mode: str = "toggle") -> None:
+        c = controllers.get(self.window.id())
+        if c is None or not c.history.is_valid():
+            self.window.run_command("git_tab_open_history")
+            c = controllers.get(self.window.id())
+            if c is None:
+                return
+        c.set_mode(("stashes" if c.mode == "history" else "history") if mode == "toggle" else mode)
+        self.window.focus_view(c.history)
+
+
+class git_tab_stash(WindowCommand):
+    """Every change put away under a message."""
+
+    def run(self) -> None:
+        from .runner import repo_for_window
+        repo = repo_for_window(self.window)
+        if repo:
+            actions.stash_push(self.window, repo)
+
+
 class git_tab_select(TextCommand):
     def run(self, edit, row: int = -1, delta: int = 0) -> None:
         c = controller_for(self.view)
@@ -344,22 +359,38 @@ class GitTabListener(EventListener):
         if view.settings().get(HISTORY_SETTING):
             c = controller_for(view)
             if c and view.sel() and not c.drawing:
-                row = view.rowcol(view.sel()[0].b)[0]
+                row = view.rowcol(view.sel()[0].b)[0] - TOP
                 c.drawing = True
                 view.sel().clear()
                 c.drawing = False
-                c.select(row)
+                if row >= 0:
+                    c.select(row)
 
     def on_activated(self, view: sublime.View) -> None:
         window = view.window()
         if window:
             sync_minimap(window)
+            if is_git_view(view):
+                # A project's own scheme, or the system's light or dark mode,
+                # may have changed with no event: check as a Git view comes up.
+                from .scheme import refresh_theme
+                refresh_theme(window)
+
+    def on_load_project(self, window: sublime.Window) -> None:
+        from .scheme import refresh_theme
+        sublime.set_timeout(lambda: refresh_theme(window), 200)
+
+    def on_post_save(self, view: sublime.View) -> None:
+        if (view.file_name() or "").endswith(".sublime-project") and view.window():
+            from .scheme import refresh_theme
+            window = view.window()
+            sublime.set_timeout(lambda: refresh_theme(window), 300)
 
     def on_hover(self, view: sublime.View, point: int, hover_zone: int) -> None:
         if view.settings().get(HISTORY_SETTING):
             c = controller_for(view)
             if c:
-                c.hover(view.rowcol(point)[0])
+                c.hover(view.rowcol(point)[0] - TOP)
 
     def on_pre_close(self, view: sublime.View) -> None:
         s = view.settings()
@@ -397,6 +428,8 @@ def px(v: float) -> int:
 class Controller:
     def __init__(self, window: sublime.Window, history: sublime.View, panel: sublime.View, data: Data) -> None:
         self.window = window
+        self.mode = "history"           # or "stashes": what the left side lists
+        self.saved_rows: Dict[str, int] = {}
         self.history = history
         self.panel = panel
         self.data = data
@@ -414,8 +447,9 @@ class Controller:
         self.images: Dict[int, str] = {}
         self.panel_fill = 0
 
-    @staticmethod
-    def _rows(data: Data) -> List[Commit]:
+    def _rows(self, data: Data) -> List[Commit]:
+        if self.mode == "stashes":
+            return list(data.stashes) or [Commit(NO_STASHES, "No stashes", "", "", ())]
         head = (data.head,) if data.head else ()
         return [Commit(UNCOMMITTED, "Uncommitted changes", "", "", head)] + list(data.commits)
 
@@ -427,6 +461,18 @@ class Controller:
         self.selected = next((i for i, c in enumerate(self.commits) if c.hash == was), 0)
         self.hovered = -1
         self.draw()
+
+    def set_mode(self, mode: str) -> None:
+        """History or stashes on the left; each keeps the row it had selected."""
+        if mode == self.mode:
+            return
+        self.saved_rows[self.mode] = self.selected
+        self.mode = mode
+        self.commits = self._rows(self.data)
+        self.selected = min(self.saved_rows.get(mode, 0), len(self.commits) - 1)
+        self.hovered = -1
+        self.draw()
+        self.history.set_viewport_position((0, 0), False)
 
     def files_of(self, c: Commit) -> tuple:
         if c.files or not self.data.load_files:
@@ -451,13 +497,29 @@ class Controller:
             self._fill_panel()
         sublime.set_timeout(self.tick, 600)
 
+    def retheme(self) -> None:
+        """The theme or the color scheme changed (scheme.refresh_theme): the
+        phantoms carry the colors they were drawn with, so draw again, once
+        Sublime has applied the new scheme to the views."""
+        def check() -> None:
+            if self.history.is_valid() and Colors(self.history).bg != self.drawn_bg:
+                self.draw()
+        sublime.set_timeout(check, 100)
+
     def draw(self) -> None:
         self.col = Colors(self.history)
+        self.drawn_bg = self.col.bg
         v = self.history
         pad = v.settings().get("git_tab.pad", 0) or 0
         line = v.line_height() or 1
         # The text sits under half the padding (_row_html): the dots at its middle.
-        self.shapes = graph(self.commits, (pad // 2 + (line - pad) / 2) / line, self.col.bg)
+        mid = (pad // 2 + (line - pad) / 2) / line
+        if self.mode == "stashes":
+            # No history between stashes: a dot each, no lanes.
+            self.shapes = [(("disc", (0, mid), None, lane_color(0)),) if c.hash != NO_STASHES else ()
+                           for c in self.commits]
+        else:
+            self.shapes = graph(self.commits, mid, self.col.bg)
         self.widths = (int(self.history.viewport_extent()[0]), int(self.panel.viewport_extent()[0]))
         self.draw_history()
         self.draw_panel()
@@ -475,7 +537,7 @@ class Controller:
         self.drawing = True
         try:
             v.set_read_only(False)
-            v.run_command("git_tab_replace", {"text": "\n".join(" " for _ in self.commits)})
+            v.run_command("git_tab_replace", {"text": "\n".join(" " for _ in range(len(self.commits) + TOP))})
             v.set_read_only(True)
             v.sel().clear()
         finally:
@@ -495,7 +557,7 @@ class Controller:
         self.row_px = max(px(20 * em), self.widths[0] - self.graph_px - px(em))
         cols = int(self.row_px / em)
         date_w = max([11] + [len(c.age) for c in self.commits])
-        author_w = min(18, max([6] + [len(c.author) for c in self.commits]))
+        author_w = min(19, max([6] + [len(c.author) + 1 for c in self.commits]))   # +1: the gap before the age
         subject_w = cols - author_w - date_w - 2
         if subject_w < 30:
             author_w = max(8, author_w - (30 - subject_w))
@@ -514,7 +576,7 @@ class Controller:
         line = v.line_height() or 20
         y = v.viewport_position()[1]
         h = v.viewport_extent()[1] or 800
-        return int(y / line), int((y + h) / line) + 1
+        return max(0, int(y / line) - TOP), int((y + h) / line) + 1
 
     def _image(self, i: int) -> str:
         k = self.k
@@ -551,7 +613,9 @@ class Controller:
         subject_w, author_w, date_w = self.cols
         pad = self.history.settings().get("git_tab.pad", 0) or 0
         bg = col.selected if i == self.selected else col.hover if i == self.hovered else ""
-        if c.hash == UNCOMMITTED:
+        if c.hash == NO_STASHES:
+            inner = '<span style="color: {};">No&nbsp;stashes</span>'.format(col.muted)
+        elif c.hash == UNCOMMITTED:
             n = len({p for _, p in self.data.staged + self.data.changes})
             inner = '<span style="color: {};">Uncommitted&nbsp;changes</span>&nbsp;<span style="color: {};">{}</span>'.format(
                 col.fg, col.muted, n)
@@ -566,7 +630,7 @@ class Controller:
             subject = chips + '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.subject, subject_w - 2 - used)))
             inner = cell(subject_w * em, subject)
             if author_w:
-                inner += cell(author_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.author, author_w))))
+                inner += cell(author_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(fit(c.author, author_w - 1))))
             if date_w:
                 inner += cell(date_w * em, '<span style="color: {};">{}</span>'.format(col.fg, nb(c.age)), "right")
         return (
@@ -580,17 +644,40 @@ class Controller:
         v = self.history
         w, h = self.graph_px, int(round(v.line_height()))
         blank = drawn.graph_row(w * 2, h * 2, 1, 1, 1, 1, (), None)
-        out = []
+        out = [sublime.Phantom(sublime.Region(0), self._switch_html(), sublime.LAYOUT_INLINE,
+                               lambda href: self.set_mode(href))]
         for i in range(len(self.commits)):
             uri = self.images.get(i, blank)
             graph_html = ('<body style="margin: 0; padding: 0; background-color: transparent;"><a href="{}" style="text-decoration: none;">'
                           '<img src="{}" width="{}" height="{}"></a></body>').format(i, uri, w, h)
-            out.append(sublime.Phantom(sublime.Region(v.text_point(i, 0)), graph_html, sublime.LAYOUT_INLINE,
+            out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 0)), graph_html, sublime.LAYOUT_INLINE,
                                        lambda href: self.select(int(href))))
-            out.append(sublime.Phantom(sublime.Region(v.text_point(i, 1)), self._row_html(i), sublime.LAYOUT_INLINE,
+            out.append(sublime.Phantom(sublime.Region(v.text_point(i + TOP, 1)), self._row_html(i), sublime.LAYOUT_INLINE,
                                        lambda href: self.select(int(href))))
         self.history_phantoms.update(out)
         sublime.set_timeout(self._left_edge, 0)
+
+    def _switch_html(self) -> str:
+        """History | Stashes n, a segmented switch on the first line."""
+        col = self.col
+        k = self.k
+        pad = self.history.settings().get("git_tab.pad", 0) or 0
+        n = len(self.data.stashes)
+        parts = []
+        for i, (mode, label) in enumerate((("history", "History"), ("stashes", "Stashes"))):
+            on = mode == self.mode
+            count = ('&nbsp;<span style="color: {};">{}</span>'.format(col.muted, n)
+                     if mode == "stashes" and n else "")
+            r = px(RADIUS * k)
+            radius = "{0}px 0 0 {0}px".format(r) if i == 0 else "0 {0}px {0}px 0".format(r)
+            parts.append(
+                '<a href="{m}" style="text-decoration: none; color: {c}; background-color: {bg};'
+                ' border: 1px solid {b}; border-radius: {rad}; padding: {pv}px {ph}px;">{l}{n}</a>'.format(
+                    m=mode, c=col.fg if on else col.muted, bg=col.active if on else col.bg, b=col.border,
+                    rad=radius, pv=px(2 * k), ph=px(10 * k), l=label, n=count))
+        return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.history) + '">'
+                '<div style="padding: {pt}px 0 {pb}px {pl}px;">{p}</div></body>').format(
+                    pt=pad // 2 + px(4 * k), pb=pad - pad // 2 + px(4 * k), pl=px(8 * k), p="".join(parts))
 
     def _left_edge(self) -> None:
         """The rows fit the view: never leave it scrolled sideways."""
@@ -617,7 +704,7 @@ class Controller:
         for i in (old, row):
             self.images[i] = self._image(i)
         self._phantoms()
-        self.history.show(self.history.text_point(row, 0), False)
+        self.history.show(self.history.text_point(row + TOP, 0), False)
         self.draw_panel()
 
     def move(self, delta: int) -> None:
@@ -641,6 +728,8 @@ class Controller:
 
     def draw_panel(self) -> None:
         v = self.panel
+        # The panel's own colors: it is a view of its own.
+        self.col = Colors(self.panel)
         self.links = {}
         if v.size() != 0:
             v.run_command("git_tab_replace", {"text": ""})
@@ -648,7 +737,8 @@ class Controller:
         width = self.widths[1] or 400
         cw = max(px(220 * k), width - px((PAD_L + PAD_R) * k))
         c = self.commits[self.selected]
-        inner = self._scm(k, cw) if c.hash == UNCOMMITTED else self._commit(c, k, cw)
+        inner = (self._scm(k, cw) if c.hash == UNCOMMITTED
+                 else self._stash(c, k, cw) if self.mode == "stashes" else self._commit(c, k, cw))
         # Sublime dims a group that is not focused, and the panel seldom is;
         # a phantom is not dimmed, so the panel paints the editor's background
         # itself, down to the bottom of the view (fill: measured below).
@@ -691,10 +781,10 @@ class Controller:
         from . import merge
         sublime.set_timeout(lambda: merge.open_merge(self.window, self.data.repo, self._left_group(), path))
 
-    def _open_commit_file(self, commit: str, path: str) -> None:
+    def _open_commit_file(self, commit: str, path: str, label: str = "") -> None:
         from . import diff
         sublime.set_timeout(lambda: diff.open_changes(self.window, self.data.repo, self._left_group(),
-                                                      path=path, commit=commit))
+                                                      path=path, commit=commit, label=label or None))
 
     def _navigate(self, href: str) -> None:
         fn = self.links.get(href)
@@ -775,8 +865,8 @@ class Controller:
         place(branch + escape(name) + upstream, 0, 21.5 * k - lh / 2)
 
         # Commit.
-        commit, over2 = self.box(self.img("check", WHITE, ICON * k) + "&nbsp;Commit", cw, COMMIT_H * k, PURPLE,
-                                 None, WHITE, href=self.href(lambda: actions.commit(self.window, self.data.repo)),
+        commit, over2 = self.box(self.img("check", self.col.on_primary, ICON * k) + "&nbsp;Commit", cw,
+                                 COMMIT_H * k, self.col.primary, None, self.col.on_primary, href=self.href(lambda: actions.commit(self.window, self.data.repo)),
                                  block=True)
         place(commit, over2, 14 * k)
 
@@ -804,7 +894,8 @@ class Controller:
             ("MERGE CONFLICTS", conflicts, [("plus", "Mark all resolved (stage them)",
                                              lambda: actions.stage(self.window, self.data.repo, [p for _, p in conflicts]))]),
             ("STAGED CHANGES", self.data.staged, [("minus", "Unstage all", self._unstage_all)]),
-            ("CHANGES", changes, [("discard", "Discard all", self._discard_all),
+            ("CHANGES", changes, [("stash", "Stash all changes", lambda: actions.stash_push(self.window, self.data.repo)),
+                                  ("discard", "Discard all", self._discard_all),
                                   ("plus", "Stage all", self._stage_all)]),
         ):
             if not files:
@@ -817,7 +908,7 @@ class Controller:
                 for n, t, fn in header_icons)
             icons_w = px(len(header_icons) * ICON * k * 1.1 + (len(header_icons) - 1) * 14 * k + 10 * k)
             count = '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
-                self.col.count, "#3a3a3a", px(7 * k), px(4 * k), len(files))
+                self.col.count, self.col.fg, px(7 * k), px(4 * k), len(files))
             header = (cell(cw - icons_w, '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(self.col.muted, title, count))
                       + cell(icons_w, icons, "right"))
             place(header, 0, gap)
@@ -857,6 +948,13 @@ class Controller:
             out.append(self.gap_px(14 * k))
             out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
                 escape(line) for line in wrap(c.body, chars))))
+        out.append(self._files(c, k, cw))
+        return "".join(out)
+
+    def _files(self, c: Commit, k: float, cw: int, label: str = "") -> str:
+        """N FILES CHANGED and a row each, a click opening its diff."""
+        em = self.history.em_width() or CHAR
+        out: List[str] = []
         files = self.files_of(c)
         added = sum(f[2] for f in files)
         deleted = sum(f[3] for f in files)
@@ -872,12 +970,54 @@ class Controller:
             name_room = int((cw - 18.5 * k - stat_w) / em) - 1
             row = (cell(px(18.5 * k), '<span style="color: {};">{}</span>'.format(color, status))
                    + cell(cw - px(18.5 * k) - stat_w, '<a href="{}" style="text-decoration: none; color: {};">{}</a>'.format(
-                       self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p)), self.col.fg,
+                       self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p, label)), self.col.fg,
                        escape(fit(path, name_room))))
                    + cell(stat_w, '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
                        self.col.green, a, self.col.red, d), "right"))
             out.append(self.file_row(row))
         out.append(self.gap_px(30 * k))
+        return "".join(out)
+
+    def _stash(self, c: Commit, k: float, cw: int) -> str:
+        """A stash: its message, where it came from, Pop, Apply, Drop, its files."""
+        lh = self._lh()
+        em = self.history.em_width() or CHAR
+        chars = int(cw / em)
+        out = [self.gap_px(20 * k - lh / 2)]
+        if c.hash == NO_STASHES:
+            out.append('<div style="color: {};">No stashes</div>'.format(self.col.muted))
+            if self.data.staged or self.data.changes:
+                b, over = self.box(self.img("stash", self.col.on_soft, ICON * k) + "&nbsp;Stash changes", cw,
+                                   BUTTON_H * k, self.col.soft, None, self.col.on_soft, block=True,
+                                   href=self.href(lambda: actions.stash_push(self.window, self.data.repo)))
+                out.append(self.gap_px(16 * k))
+                out.append("<div>{}</div>".format(b))
+            out.append(self.gap_px(30 * k))
+            return "".join(out)
+        name = c.refs[0] if c.refs else c.hash[:8]
+        out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
+            escape(line) for line in wrap(c.subject or name, chars))))
+        out.append(self.gap_px(8 * k))
+        meta = name + (" · on " + c.author if c.author else "") + " · " + c.age
+        out.append('<div style="color: {};">{}</div>'.format(self.col.muted, escape(fit(meta, chars))))
+        if c.parents:
+            base = next((x for x in self.data.commits if x.hash == c.parents[0]), None)
+            based = "based on " + c.parents[0][:8] + (" " + base.subject if base else "")
+            out.append(self.gap_px(4 * k))
+            out.append('<div style="color: {};">{}</div>'.format(self.col.muted, escape(fit(based, chars))))
+        # Pop, Apply, Drop.
+        third = (cw - 2 * px(GAP * k)) // 3
+        buttons, over = [], 0
+        for what, label, bg, fg in (("pop", "Pop", self.col.primary, self.col.on_primary),
+                                    ("apply", "Apply", self.col.soft, self.col.on_soft),
+                                    ("drop", "Drop", self.col.danger_bg, self.col.on_danger)):
+            b, over = self.box(label, third, BUTTON_H * k, bg, None, fg, href=self.href(
+                lambda what=what: actions.stash(self.window, self.data.repo, what, name, c.subject)))
+            buttons.append(b)
+        out.append(self.gap_px(16 * k + over))
+        out.append("<div>{}</div>".format(self.hspace(GAP * k).join(buttons)))
+        out.append(self.gap_px(over))
+        out.append(self._files(c, k, cw, name))
         return "".join(out)
 
 
@@ -897,7 +1037,12 @@ class Colors:
         self.box_bg = self.bg
         self.count = hexc(mixc(fg, bg, 0.10))
         self.chip = hexc(mixc(drawn.hex_rgb(CHIP_RGBA[0]), bg, CHIP_RGBA[1]))
-        self.selected = hexc(mixc(drawn.hex_rgb(SELECTED_RGBA[0]), bg, SELECTED_RGBA[1]))
+        accent = drawn.hex_rgb(theme_palette(view)["purple"])
+        self.selected = hexc(mixc(accent, bg, SELECTED_RGBA[1]))
+        self.file_header = hexc(mixc(accent, bg, 0.10))
+        # A solid accent button: white text, the fill darkened until it reads.
+        self.on_primary = "#ffffff"
+        self.primary = hexc(strong(accent, (255, 255, 255), 4.5))
         self.hover = hexc(mixc(drawn.hex_rgb(HOVER_RGBA[0]), bg, HOVER_RGBA[1]))
         # The scheme's own green, red, yellow and blue: bases for tints, and
         # each made readable (4.6:1) for text.
@@ -911,7 +1056,8 @@ class Colors:
         # Icons and button labels: the text color, darkened (or lightened on a
         # dark page) until it reads at 7:1 on the page.
         self.strong = hexc(strong(fg, bg, 7.0))
-        self.active = hexc(mixc(drawn.hex_rgb("#7350a8"), bg, 0.30))
+        # A pressed toggle: the same fill as the buttons beside it.
+        self.active = hexc(mixc(fg, bg, 0.12))
         # Filled buttons: a soft fill for the everyday ones, a pale red for
         # what throws work away, a pale green for staging; each with a text
         # color of its own family that reads at 5.5:1 on its fill.
@@ -945,12 +1091,18 @@ def theme_palette(view: sublime.View) -> Dict[str, str]:
                 return c
         return default
 
-    return {
+    out = {
         "green": pick(("markup.inserted.diff", "markup.inserted"), ("greenish",), "#2da44e"),
         "red": pick(("markup.deleted.diff", "markup.deleted"), ("redish",), "#cf222e"),
         "yellow": pick(("markup.changed.diff", "markup.changed"), ("yellowish", "orangish"), "#9a6700"),
         "blue": pick((), ("bluish", "accent"), "#0969da"),
     }
+    # The accent (Commit, Apply, the selected row): the scheme's purple, or
+    # the next color it has that is not already green, red or yellow.
+    taken = {out["green"], out["red"], out["yellow"]}
+    out["purple"] = next((c for c in ((st.get(n) or "")[:7].lower() for n in ("purplish", "pinkish", "bluish", "accent"))
+                          if c and c != fg and c not in taken), "#7350a8")
+    return out
 
 
 def _lum(c) -> float:
