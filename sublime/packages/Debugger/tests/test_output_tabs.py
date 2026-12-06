@@ -89,9 +89,10 @@ class OutputTabsTests(unittest.TestCase):
 
 	def test_initial_ui_contains_the_dashboards_and_debug_console_tabs_only(self):
 		ui, html = self.tab_html()
-		labels = ('>Call Stack / Variables</a>', '>Debug Console</a>', '>Watch</a>')
+		labels = ('>Call Stack / Variables</a>', '>Debug Console</a>')
 		for label in labels:
 			self.assertIn(label, html)
+		self.assertNotIn('>Watch</a>', html)
 		self.assertIn('class="breakpoints-control" title="Show breakpoints">Breakpoints</a>', html)
 		self.assertNotIn('class="tab" title="Breakpoints"', html)
 		self.assertNotIn('>Console</a>', html)

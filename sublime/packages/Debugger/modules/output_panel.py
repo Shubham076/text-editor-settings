@@ -667,7 +667,7 @@ class OutputPanelEventListener(sublime_plugin.EventListener):
 
 
 class DebuggerPromptCancelCommand(sublime_plugin.TextCommand):
-	'''Escape in a prompt strip, or on the Watch panel's input line: drops the pending prompt and returns focus to the output'''
+	'''Escape in a prompt strip: drops the pending prompt and returns focus to the output'''
 
 	def run(self, edit: sublime.Edit):
 		if panel := OutputPanel.from_input_view.get(self.view) or OutputPanel.from_view.get(self.view):

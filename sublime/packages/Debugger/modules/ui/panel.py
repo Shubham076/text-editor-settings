@@ -12,7 +12,7 @@ from .breakpoints import BreakpointsPane
 from .callstack import CallstackPane
 from .renderer import Renderer
 from .state import TreeData, ViewState
-from .style import PANE_CONTENT, PANE_PAD, STACK_MIN, STACK_SHARE, TABS_HEIGHT, TOOLBAR
+from .style import PANE_PAD, STACK_MIN, STACK_SHARE, TABS_HEIGHT, TOOLBAR
 from .toolbar import Toolbar
 from .variables import VariablesPane
 from .view_settings import ViewSettings
@@ -26,12 +26,6 @@ ABOVE_LINE = 3
 # The buffer a dashboard draws its phantoms into, one anchor point per phantom: the toolbar's two
 # cells at 0 and 1 (one line), the tab row at 2, the panes at 3 and 4 (one line, side by side)
 ANCHORS = ' \n\n  \n'
-# The same with the toolbar in the strip below and a line of input after the panes (Watch): the tab
-# row at 0, the pane at 2, and the input line, which the panel appends, from 4 on. The lines carry
-# nothing but their phantoms, so the view can keep a readable font for the typed text
-INPUT_ANCHORS = ' \n \n'
-# the air under the input line, in rem
-INPUT_AIR = 1.6
 
 
 class PanelUI(Renderer):
@@ -42,17 +36,13 @@ class PanelUI(Renderer):
 		self.view = view
 		self.body = body
 		# Which dashboard a body panel draws, and the tab it answers to: `debugger` (call stack
-		# beside variables), `breakpoints` or `watch`. Ignored for output panels.
+		# beside variables) or `breakpoints`. Ignored for output panels.
 		self.layout = layout
 		# When set, the header is drawn into this fixed strip (an io panel's input view) below the
 		# output instead of above the output's first line, so it stays put while the output scrolls.
 		self.header_view = header_view
-		# A dashboard that ends in a line of typed input: the Watch panel with its toolbar in the
-		# strip, so the strip is not free to be the prompt. The panel owns the input line; the
-		# ui only leaves the buffer after the anchors alone and stops its pane short of it
-		self.input_line = body and header_view is not None and layout == 'watch'
-		self.anchor_text = INPUT_ANCHORS if self.input_line else ANCHORS
-		self.tabs_anchor, self.panes_anchor = (0, 2) if self.input_line else (2, 3)
+		self.anchor_text = ANCHORS
+		self.tabs_anchor, self.panes_anchor = 2, 3
 		self.header_height = 0
 		self.closed = False
 		self.handlers = {}
@@ -73,9 +63,6 @@ class PanelUI(Renderer):
 			'draw_indent_guides': False, 'highlight_line': False, 'scroll_past_end': False,
 			'line_padding_top': 0, 'line_padding_bottom': 0, 'auto_complete': False,
 		} if body else {}
-		if self.input_line:
-			# the typed text has to be legible, and it completes; the panel sets both up
-			del settings['font_size'], settings['auto_complete']
 		self.view_settings = ViewSettings(view, settings)
 		if body:
 			view.set_read_only(False)
@@ -207,21 +194,6 @@ class PanelUI(Renderer):
 	def run_command(self, action):
 		self.window.run_command('debugger', {'action': action})
 
-	def prompt(self, caption, initial, callback):
-		def done(value):
-			if not self.closed and self.view.is_valid():
-				callback(value.strip())
-		if getattr(self.panel, 'has_prompt', False):
-			# the panel has a prompt line of its own, so it stays on screen while typing
-			self.panel.prompt(caption, initial, done)
-			return
-
-		def done_and_show(value):
-			done(value)
-			self.show()
-		# Sublime shows one panel at a time: the input panel replaces this one, which `show` reopens
-		self.window.show_input_panel(caption, initial, done_and_show, None, lambda: None if self.closed else self.show())
-
 	def show(self):
 		self.panel.open()
 		self.invalidate()
@@ -244,6 +216,14 @@ class PanelUI(Renderer):
 		self.palette.update({key: meaning.get(key) or default for key, default in (('bluish', '#343e5e'), ('redish', '#9b362b'))})
 		self.palette['accent'] = meaning.get('accent') or self.palette['bluish']
 		self.palette['selection'] = style.get('selection') or style.get('line_highlight') or 'color(var(--foreground) alpha(0.1))'
+		# The value of a variable or of a watch is in the colours the scheme gives a string and a
+		# number in a file, which are the ones the console writes a result in: a value reads the
+		# same wherever it is. From the editor's scheme like the colours above, and the scheme's
+		# green and blue where it has no colour for one
+		source = reference if reference is not None and reference.is_valid() else self.view
+		for key, scope in (('string', 'string.quoted.double'), ('number', 'constant.numeric')):
+			colour = source.style_for_scope(scope).get('foreground')
+			self.palette[key] = colour if isinstance(colour, str) and colour != self.palette['foreground'] else None
 		preferences = sublime.load_settings('Preferences.sublime-settings')
 		editor_font = preferences.get('font_size', 12) or 12
 		self.font = max(10, round(Settings.font_size or editor_font * 0.875))
@@ -268,15 +248,9 @@ class PanelUI(Renderer):
 			phantoms = [self.strip_phantom(navigate)]
 			self.total = (self.width - 2) / self.font
 			content = [(self.tabs_anchor, self.toolbar.tabs(), sublime.LAYOUT_INLINE)]
-			# the pane fills the viewport under the tab row, unless a line of input follows it: then
-			# it ends with its rows so the input sits right under them, not at the bottom of the panel
-			fill = 0 if self.input_line else max(0, height - self.font * TABS_HEIGHT - 6)
+			# the panes fill the viewport under the tab row
+			fill = max(0, height - self.font * TABS_HEIGHT - 6)
 			content.extend((self.panes_anchor + index, pane, sublime.LAYOUT_INLINE) for index, pane in enumerate(self.panes(fill)))
-			if self.input_line:
-				# air around the input line: a spacer under the pane's line and a taller one under
-				# the line itself, drawn rather than typed so the buffer stays the anchors and the input
-				content.append((len(self.anchor_text) - 1, '<div class="gap-large"></div>', sublime.LAYOUT_BELOW))
-				content.append((len(self.anchor_text), '<div style="height:{}px;"></div>'.format(self.px(INPUT_AIR)), sublime.LAYOUT_BELOW))
 			self.view_phantoms.update([sublime.Phantom(sublime.Region(at), self.document(html), layout, navigate) for at, html, layout in content])
 		elif self.body:
 			brand, rest = self.toolbar.render()
@@ -315,16 +289,14 @@ class PanelUI(Renderer):
 	def panes(self, viewport_height):
 		"""The panes of this dashboard's `layout`, filling the viewport below the header
 
-		Watch is one pane across the panel, Breakpoints is the list beside the settings of the one
-		selected in it (`BreakpointsPane.panes`). The Debugger tab puts the call stack
-		in a narrow column (`STACK_SHARE` of the width) beside the variables, which get the rest,
-		or stacks them when the panel is too narrow for two columns.
+		Breakpoints is the list beside the settings of the one selected in it
+		(`BreakpointsPane.panes`). The Debugger tab puts the call stack in a narrow column
+		(`STACK_SHARE` of the width) beside the variables, which get the rest and start with what
+		is watched, or stacks them when the panel is too narrow for two columns.
 		"""
 		fill = viewport_height / self.font - 1.8
 		if self.layout == 'breakpoints':
 			return self.breakpoints.panes(fill)
-		if self.layout == 'watch':
-			return [self.single_pane(self.variables.watch, fill)]
 		if self.total < 68:
 			width = self.total - 2 * PANE_PAD
 			stack, _ = self.callstack.render(width)
@@ -340,20 +312,3 @@ class PanelUI(Renderer):
 		return ['<div class="pane columns{}" style="width:{}px;height:{}px;">{}</div>'.format(
 			' first' if index == 0 else ' last', self.px(width), self.px(height), ''.join(rows))
 			for index, (width, rows) in enumerate(zip(inner, (stack, variables)))]
-
-	def single_pane(self, render, fill):
-		"""One pane the width of the panel, at least as tall as the space under the header
-
-		The rows inside are no wider than `PANE_CONTENT`: a row ends in its action icons, and on a
-		wide panel a full-width row would put them at the far edge, away from the text they act on.
-		With a line of input under the pane (`fill` 0) the pane is as tall as its rows and no
-		taller: `rows_height` is an estimate, and over a long list the difference between it and
-		what minihtml draws would open up as blank space between the last row and the input. The
-		air between them is a spacer of its own (`render`).
-		"""
-		width = self.total - 2 * PANE_PAD - 0.15
-		rows = render(min(width, PANE_CONTENT))
-		if fill <= 0:
-			return '<div class="pane columns first last" style="width:{}px;">{}</div>'.format(self.px(width), ''.join(rows))
-		height = max(self.rows_height(rows), fill)
-		return '<div class="pane columns first last" style="width:{}px;height:{}px;">{}</div>'.format(self.px(width), self.px(height), ''.join(rows))

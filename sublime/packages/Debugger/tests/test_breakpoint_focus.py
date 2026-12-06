@@ -58,7 +58,7 @@ class BreakpointFocusTests(unittest.TestCase):
 		self.debugger = types.SimpleNamespace(
 			sessions=[self.gateway, self.backend, self.agentic], session=self.gateway, paused_sessions=set(),
 			project=project, callstack=Mock(), on_session_active=Mock(), open_session_output=Mock(),
-			output_panels=[], panel_terminals={}, session_panels=None, session_tabs={}, console=Mock(), watch_panel=Mock(), breakpoints_panel=Mock())
+			output_panels=[], panel_terminals={}, session_panels=None, session_tabs={}, console=Mock(), breakpoints_panel=Mock())
 		self.debugger.callstack.is_open.return_value = False
 		self.debugger.output_panels.append(self.debugger.callstack)
 		for name in ('_on_session_updated', 'focus_paused_session', 'shown_panel', 'tab_of', 'open_tab'):

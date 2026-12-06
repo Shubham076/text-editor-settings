@@ -48,10 +48,11 @@ TOOLBAR_PAD = 1.145  # vertical padding around the toolbar's line box (3.8rem ba
 # Tab order. Console and Terminal only appear once a run produces them, and slot in right after
 # the call stack so a run's output sits next to its frames. Breakpoints are global rather than
 # configuration-owned, so their control lives in the toolbar instead of this tab row.
+# What is watched has no tab: it is above the variables, and is added from the debug console's prompt.
 TABS = (('debugger', 'Call Stack / Variables', None), ('console', 'Console', None), ('terminal', 'Terminal', None),
-	('debugger_console', 'Debug Console', None), ('watch', 'Watch', None))
+	('debugger_console', 'Debug Console', None))
 # The tabs drawn by the live ui itself, in tab order, with the debugger attribute holding each panel
-DASHBOARDS = (('debugger', 'callstack'), ('watch', 'watch_panel'), ('breakpoints', 'breakpoints_panel'))
+DASHBOARDS = (('debugger', 'callstack'), ('breakpoints', 'breakpoints_panel'))
 
 
 # Every dimension is in rem so the preview scales with the preview font size. `line-height`
@@ -68,8 +69,10 @@ a { color: var(--foreground); text-decoration: none; }
 .muted { color: color(var(--foreground) alpha(0.72)); }
 .faint { color: color(var(--foreground) alpha(0.5)); }
 .small { font-size: 0.9rem; }
-.string, .infoish { color: color(var(--greenish) min-contrast(var(--background) 4)); }
-.number, .link-color { color: var(--bluish); }
+.infoish { color: color(var(--greenish) min-contrast(var(--background) 4)); }
+.link-color { color: var(--bluish); }
+.string { color: $string; }
+.number { color: $number; }
 .warnish { color: color(var(--yellowish) min-contrast(var(--background) 4)); }
 .errorish { color: var(--redish); }
 .toolbar { padding-top: $toolpadrem; padding-bottom: $toolpadrem; background-color: var(--background); white-space: nowrap; }

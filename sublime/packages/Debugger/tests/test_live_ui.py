@@ -230,7 +230,6 @@ class LiveTests(unittest.TestCase):
 		self.backend.callstack = types.SimpleNamespace(open=Mock())
 
 		self.backend.breakpoints_panel = types.SimpleNamespace(open=Mock())
-		self.backend.watch_panel = types.SimpleNamespace(open=Mock())
 
 	def make_ui(self, body=False, header_view=None, layout='debugger'):
 		return self.module.LiveUI(self.panel, self.view, body=body, header_view=header_view, layout=layout)

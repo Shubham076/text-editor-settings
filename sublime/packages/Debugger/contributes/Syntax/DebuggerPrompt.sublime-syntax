@@ -1,10 +1,10 @@
 %YAML 1.2
 ---
-# The one-line prompt strip below the Watch panel, and the Watch panel's own input line when the
-# strip holds the toolbar. The scope is what the completion trigger characters hang on (see
-# `OutputPanel.configure_prompt_view`, `WatchOutputPanel.configure_input_line`). Painted, and dimmed
-# like the console's `:` prompt: the marker in front of the input line, and the caption standing on
-# the empty line, which begins with a zero-width space no typed expression starts with.
+# The one-line prompt strip a panel can have below it (`prompt_strip` of `OutputPanel`; no panel has
+# one since what is watched is typed into the debug console). The scope is what the completion
+# trigger characters hang on (see `OutputPanel.configure_prompt_view`). Painted, and dimmed like
+# the console's `:` prompt: a marker in front of the input, and a caption standing on the empty
+# line, which begins with a zero-width space no typed expression starts with.
 hidden: true
 scope: debugger.prompt
 name: Debugger Prompt

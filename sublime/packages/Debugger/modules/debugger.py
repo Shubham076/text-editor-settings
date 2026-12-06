@@ -24,7 +24,7 @@ from . import project_buttons
 from . import test_buttons
 from .output_panel_console import ConsoleOutputPanel
 from .session_panels import SessionPanelsRegistry
-from .output_panel_callstack import CallstackOutputPanel, BreakpointsOutputPanel, WatchOutputPanel
+from .output_panel_callstack import CallstackOutputPanel, BreakpointsOutputPanel
 from .output_panel_terminus import TerminusOutputPanel, terminal_columns, terminus_formats_logs
 from .output_panel import OutputPanel
 
@@ -163,10 +163,9 @@ class Debugger(core.Dispose, dap.Debugger):
 		self.console.on_input.add(self._on_console_input)
 		self.console.on_navigate.add(self._on_navigate_to_source)
 
-		# the three tabs the live ui draws itself; the watch panel carries the prompt strip
+		# the two tabs the live ui draws itself
 		self.callstack = CallstackOutputPanel(self)
 		self.breakpoints_panel = BreakpointsOutputPanel(self)
-		self.watch_panel = WatchOutputPanel(self)
 
 		# a callstack and a console per configuration, built last: every panel builds its tab strip as it
 		# is created and the strip lists panels the debugger has not built yet
@@ -182,7 +181,6 @@ class Debugger(core.Dispose, dap.Debugger):
 				self.console,
 				self.callstack,
 				self.breakpoints_panel,
-				self.watch_panel,
 				self.session_panels,
 			]
 		)
@@ -562,7 +560,7 @@ class Debugger(core.Dispose, dap.Debugger):
 
 	def tab_of(self, panel) -> str | None:
 		'''The tab of the strip `panel` is shown under, by the names the strip gives them'''
-		for tab, dashboard in (('debugger', self.callstack), ('watch', self.watch_panel), ('breakpoints', self.breakpoints_panel)):
+		for tab, dashboard in (('debugger', self.callstack), ('breakpoints', self.breakpoints_panel)):
 			if panel is dashboard:
 				return tab
 		if self.session_panels and self.session_panels.panels_for_console(panel):
@@ -574,7 +572,7 @@ class Debugger(core.Dispose, dap.Debugger):
 		return None
 
 	def open_tab(self, tab: str | None, session: dap.Session, shown=None):
-		'''Shows the tab `tab` of `session`: its console or its terminal, or the call stack, the watch,
+		'''Shows the tab `tab` of `session`: its console or its terminal, or the call stack,
 		the breakpoints or the debug console, which are those of whichever session is selected
 
 		A console or terminal tab that `session` has none for leaves `shown` as it is.
@@ -597,7 +595,7 @@ class Debugger(core.Dispose, dap.Debugger):
 		elif group == 'debugger_console':
 			panel = self.console
 		else:
-			panel = {'debugger': self.callstack, 'watch': self.watch_panel, 'breakpoints': self.breakpoints_panel}.get(group)
+			panel = {'debugger': self.callstack, 'breakpoints': self.breakpoints_panel}.get(group)
 		if panel and panel is not shown:
 			panel.open()
 

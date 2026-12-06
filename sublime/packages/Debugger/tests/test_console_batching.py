@@ -169,6 +169,7 @@ class ConsoleBatchingTests(unittest.TestCase):
 		self.console.dispose_phantoms = Mock()
 		self.console.owns_protocol = False
 		self.console.view = Mock()
+		self.console.view.get_regions.return_value = []
 		self.console.clear()
 		callback()
 		self.console._write.assert_not_called()
@@ -287,6 +288,74 @@ class ConsoleBatchingTests(unittest.TestCase):
 		before = buffer[0]
 		self.ticks()[-1]()
 		self.assertEqual(buffer[0], before)
+
+	def prompt_console(self):
+		'''The console over a string, with a prompt to type on and the phantoms a view keeps'''
+		console, buffer, regions = self.progress_console()
+		view = console.view
+		phantoms = {}
+		view.size = lambda: len(buffer[0])
+		view.substr = lambda region: buffer[0][region.a:region.b]
+		view.erase = lambda edit, region: buffer.__setitem__(0, buffer[0][:region.a] + buffer[0][region.b:])
+		view.sel = lambda: Mock()
+		view.set_read_only = Mock()
+		view.add_phantom = lambda key, region, html, layout: phantoms.__setitem__(key, html)
+		view.erase_phantoms = lambda key: phantoms.pop(key, None)
+		get_regions = view.get_regions
+		view.get_regions = lambda key: [types.SimpleNamespace(a=region.a, b=regions[key][1], size=region.size) for region in get_regions(key)]
+		view.add_regions = lambda key, values: regions.__setitem__(key, (values[0].a, values[0].b))
+		self.module.sublime.Region = lambda a, b=None: types.SimpleNamespace(a=a, b=a if b is None else b)
+		self.module.sublime.platform = lambda: 'osx'
+		self.module.sublime.LAYOUT_INLINE = 0
+		console.at = lambda: len(buffer[0])
+		console.flush_program_output = console.scroll_to_end = Mock()
+		console.newlines_to_blank_line = lambda at: 0
+		console.ensure_blank_line = Mock()
+		console.input_size = 0
+		console._history, console._history_offset = [], 0
+		console.on_input = Mock()
+		console.debugger = types.SimpleNamespace(watch=types.SimpleNamespace(add=Mock()))
+		return console, buffer, phantoms
+
+	def test_the_prompt_says_what_its_two_enters_do_until_something_is_typed(self):
+		console, buffer, phantoms = self.prompt_console()
+		console.enable_input_mode()
+		hint = phantoms[self.module.ConsoleOutputPanel.HINT_KEY]
+		self.assertIn('Evaluate expression (↩) or add a watch (⇧⌘↩)', hint)
+		# it is drawn after the caret and is no text of the console
+		self.assertNotIn('Evaluate', buffer[0])
+		buffer[0] += 'c'
+		console.on_modified()
+		self.assertEqual(phantoms, {})
+		buffer[0] = buffer[0][:-1]
+		console.on_modified()
+		self.assertIn(self.module.ConsoleOutputPanel.HINT_KEY, phantoms)
+		console.disable_input_mode()
+		self.assertEqual(phantoms, {})
+
+	def test_the_other_enter_of_the_prompt_watches_what_is_typed_instead_of_evaluating_it(self):
+		console, buffer, phantoms = self.prompt_console()
+		written = []
+		console.write = lambda text, color, ensure_new_line=False, **_: written.append((text, color))
+		console.enable_input_mode()
+		# with nothing typed there is nothing to watch, and the prompt stays
+		self.assertTrue(console.enter(watch=True))
+		self.assertTrue(console.input_region())
+		console.debugger.watch.add.assert_not_called()
+
+		buffer[0] += 'len(settings.rules) '
+		self.assertTrue(console.enter(watch=True))
+		console.debugger.watch.add.assert_called_once_with('len(settings.rules)')
+		console.on_input.assert_not_called()
+		# echoed like an evaluation, with a line that says where its value is
+		self.assertEqual(written, [(':len(settings.rules) ', 'input'), ('Watching · its value is above the variables', self.module.INFO_COLOR)])
+		self.assertEqual(console._history, ['len(settings.rules) '])
+
+		# enter alone evaluates, as it did
+		buffer[0] += 'config'
+		console.enter()
+		console.on_input.assert_called_once_with('config')
+		console.debugger.watch.add.assert_called_once()
 
 	def test_a_failed_progress_line_is_marked_and_a_cleared_one_stops(self):
 		console, buffer, regions = self.progress_console()

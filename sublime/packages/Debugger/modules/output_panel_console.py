@@ -494,6 +494,7 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		self._last_output_event = None
 		self.color = None
 		self.edit(lambda edit: self.view.replace(edit, sublime.Region(0, self.view.size()), '\u200b'))
+		self.update_input_hint()
 		self.view.set_read_only(True)
 
 	def on_selection_modified(self):
@@ -587,6 +588,31 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		if input := self.input_region():
 			self.view.erase_regions('input')
 			self.edit(lambda edit: self.view.erase(edit, sublime.Region(input.a, self.view.size())))
+		self.update_input_hint()
+
+	# what the empty prompt says it is for; a phantom after the caret, so it is no text of the
+	# console: nothing to copy, to search or to take for something typed
+	HINT_KEY = 'debugger.console.hint'
+
+	def input_hint(self) -> str:
+		keys = '⇧⌘↩' if sublime.platform() == 'osx' else 'ctrl+shift+enter'
+		return 'Evaluate expression (↩) or add a watch ({})'.format(keys)
+
+	def update_input_hint(self):
+		'''The hint on the prompt while nothing is typed after it, and not otherwise'''
+		view = self.view
+		input = self.input_region()
+		wanted = bool(input) and input.b == view.size()
+		if wanted == getattr(self, '_input_hint_shown', False):
+			return
+		self._input_hint_shown = wanted
+		view.erase_phantoms(self.HINT_KEY)
+		if wanted:
+			html = '<body id="debugger-console-hint"><style>span {{ color: color(var(--foreground) alpha(0.72)); }}</style><span>{}</span></body>'.format(self.input_hint())
+			view.add_phantom(self.HINT_KEY, sublime.Region(view.size()), html, sublime.LAYOUT_INLINE)
+
+	def on_modified(self):
+		self.update_input_hint()
 
 	def enable_input_mode(self):
 		self.flush_program_output()
@@ -605,9 +631,15 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 
 		self.edit(edit)
 		self.view.set_read_only(False)
+		self.update_input_hint()
 		self.scroll_to_end()
 
-	def enter(self):
+	def enter(self, watch: bool = False):
+		'''Enter on the prompt: what is typed is evaluated, or with `watch` is watched from now on
+
+		One prompt for both, since both are an expression: evaluated, its value is printed here
+		once; watched, it is in the list above the variables and is evaluated again at every stop.
+		'''
 		self.flush_program_output()
 		input = self.input_region()
 		if not input:
@@ -617,7 +649,9 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		text_region = sublime.Region(input.b, self.view.size())
 		text = self.view.substr(text_region)
 		if not text:
-			self.disable_input_mode()
+			# nothing to watch leaves the prompt where it is; a plain enter on it puts it away
+			if not watch:
+				self.disable_input_mode()
 			return True
 
 		self.edit(
@@ -628,12 +662,17 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 			)
 		)
 
-		self.on_input(text)
+		if not watch:
+			self.on_input(text)
 		# echoed as typed, in plain text with the prompt dimmed (`input` in ansi.py), so the
 		# expression and what it evaluated to (`result`) read like a transcript of the editor; a
 		# blank line in front keeps one evaluation apart from the last
 		self.ensure_blank_line()
 		self.write(':' + text, 'input', True)
+		if watch:
+			# its value is not printed here: it is where the variables are, and changes with them
+			self.debugger.watch.add(text.strip())
+			self.write('Watching · its value is above the variables', INFO_COLOR, ensure_new_line=True)
 		self._history_offset = 0
 		self._history.append(text)
 

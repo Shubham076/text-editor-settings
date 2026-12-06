@@ -96,13 +96,16 @@ class Renderer:
 			self.state.expanded.add(key)
 		self.render()
 
-	def expression(self, name, value, kind, width):
+	def expression(self, name, value, kind, width, fit=False):
+		"""`name = value` in a slot `width` rem wide, or with `fit` no wider than its text: what follows it is then right after it"""
 		budget = max(4, int(width / CH) - 1)
 		name_limit = min(len(name), max(3, budget - 7))
 		label = name if len(name) <= name_limit else name[:name_limit - 1] + '…'
 		value_limit = max(1, budget - len(label) - 3)
 		display = value if len(value) <= value_limit else value[:max(0, value_limit - 1)] + '…'
 		content = '{} <span class="muted">=</span> <span class="{}">{}</span>'.format(escape(label), kind, escape(display))
+		if fit:
+			width = min(width, (len(label) + 3 + len(display) + 1) * CH)
 		return self.slot('<span title="{}">{}</span>'.format(escape(name + ' = ' + value, quote=True), content), width)
 
 	def chips(self, items):
@@ -186,6 +189,8 @@ class Renderer:
 		for key, value in COLORS.items():
 			css = css.replace(key, value)
 		css = css.replace('$selection', self.palette['selection'])
+		css = css.replace('$string', self.palette.get('string') or 'color(var(--greenish) min-contrast(var(--background) 4))')
+		css = css.replace('$number', self.palette.get('number') or 'var(--bluish)')
 		scoped = []
 		for rule in css.splitlines():
 			selector, separator, declarations = rule.partition('{')

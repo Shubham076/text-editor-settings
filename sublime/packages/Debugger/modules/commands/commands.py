@@ -235,13 +235,14 @@ class CallstackEnterCommand(Action):
 		return False
 
 
-class WatchEnterCommand(Action):
-	'''Enter on the Watch tab: adds the expression typed on its input line, or answers its prompt'''
+class ConsoleWatchCommand(Action):
+	'''The other enter of the console's prompt: what is typed there is watched instead of evaluated'''
 	name = ''
-	key = 'watch_enter'
+	key = 'console_add_watch'
 
 	def action(self, debugger: Debugger):
-		debugger.watch_panel.enter()
+		debugger.console.open()
+		debugger.console.enter(watch=True)
 
 	def is_visible(self, debugger: Debugger) -> bool:
 		return False

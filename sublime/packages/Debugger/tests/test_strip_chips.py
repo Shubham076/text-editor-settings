@@ -163,7 +163,7 @@ class StripChipsTests(unittest.TestCase):
 		self.assertIn('<span class="warnish">&#9679;</span>', html)
 		self.assertIn('<span class="faint">&#9675;</span>', html)
 		document = self.ui.document('')
-		self.assertIn('.string, #debugger-live-ui .infoish { color: color(var(--greenish) min-contrast(var(--background) 4)); }', document)
+		self.assertIn('#debugger-live-ui .infoish { color: color(var(--greenish) min-contrast(var(--background) 4)); }', document)
 
 	def test_short_names_only_drop_whole_shared_words(self):
 		short_names = self.loaded['_live_test.modules.ui.toolbar'].short_names

@@ -67,14 +67,14 @@ class DashboardLayoutTests(unittest.TestCase):
 		# the tab row contains the session views, with the global Breakpoints control in the toolbar
 		tabs = phantoms[2][1]
 		self.assertIn('>Call Stack / Variables</a>', tabs)
-		self.assertIn('>Watch</a>', tabs)
-		self.assertLess(tabs.index('>Call Stack / Variables</a>'), tabs.index('>Watch</a>'))
+		# what is watched has no tab: it is above the variables
+		self.assertNotIn('>Watch</a>', tabs)
 		self.assertNotIn('Breakpoints', tabs)
 		self.assertIn('class="breakpoints-control"', phantoms[1][1])
 		self.assertIn('class="tab active"', tabs.split('>Call Stack / Variables</a>')[0].rsplit('<a', 1)[1])
 		self.assertNotIn('>Console</a>', tabs)
 		self.assertNotIn('>Terminal</a>', tabs)
-		# two panes: call stack and variables; breakpoints and watch have tabs of their own
+		# two panes: call stack and variables; with nothing watched the variables are all of the second
 		self.assertIn('Call stack', phantoms[3][1])
 		self.assertIn('pane columns first', phantoms[3][1])
 		self.assertIn('Variables', phantoms[4][1])
@@ -318,24 +318,83 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertNotIn('Call stack', pane)
 		self.assertNotIn('Watch', pane)
 
-	def test_watch_tab_is_one_pane_without_variables(self):
-		ui = self.make_ui(body=True, layout='watch')
+	def watch(self, *expressions):
+		items = [types.SimpleNamespace(value=value, results=results) for value, results in expressions]
+		self.backend.watch.expressions = items
+		self.backend.watch.remove = Mock()
+		self.backend.watch.edit = Mock()
+		return items
+
+	def variables_pane(self, ui):
 		ui.render()
-		phantoms = ui.phantoms.update.call_args.args[0]
-		self.assertEqual([item[0] for item in phantoms], [0, 1, 2, 3])
-		self.assertEqual(ui.state.tab, 'watch')
-		pane = phantoms[3][1]
-		self.assertIn('Watch (0)', pane)
-		self.assertIn('Type an expression below and press enter', pane)
-		self.assertNotIn('Variables', pane)
-		self.assertNotIn('Call stack', pane)
+		return ui.phantoms.update.call_args.args[0][4][1].replace('&nbsp;', ' ')
+
+	def test_what_is_watched_is_above_the_variables(self):
+		# results are kept per session, so the session is a key
+		hashable = type('Session', (types.SimpleNamespace,), {'__hash__': object.__hash__})
+		session = hashable(**vars(fixtures.LiveTests.session(self)))
+		self.backend.sessions, self.backend.session = [session], session
+		value = types.SimpleNamespace(session=session, name='config.timeout', value='30', has_children=False, memoryReference=None,
+			containerVariablesReference=None, type=None, variablesReference=0, evaluateName='config.timeout', presentationHint=None)
+		first, failed, pending = self.watch(('config.timeout', {session: value}), ('resp.status', {session: NameError("name 'resp' is not defined")}), ('later', {}))
+		ui = self.make_ui(body=True)
+		pane = self.variables_pane(ui)
+		# its own section, counted, before the variables and set off from them
+		self.assertIn('Watches (3)', pane)
+		self.assertLess(pane.index('Watches (3)'), pane.index('class="gap-large"'))
+		self.assertLess(pane.index('class="gap-large"'), pane.index('>Variables<') if '>Variables<' in pane else pane.index('Variables'))
+		# a value, the reason one cannot be evaluated here in the colour of an error, and one not evaluated yet
+		self.assertIn('config.timeout', pane)
+		self.assertIn('<span class="errorish">name &#x27;resp&#x27; is not defined</span>', pane)
+		self.assertIn('<span class="muted">Not available</span>', pane)
+		# every one can be removed, and the plus adds another the way the command does; there is no
+		# pencil on a row, though the pane can still change an expression (`edit_watch`)
+		self.assertNotIn('title="Edit expression"', pane)
+		self.assertTrue(callable(ui.variables.edit_watch))
+		self.assertEqual(pane.count('title="Remove expression"'), 3)
+		# right after its text, not at the far end of the pane: the slot of the text is as wide as the text
+		fitted = int(re.search(r'<span class="slot " style="width:(\d+)px;"><span title="later = Not available">', pane).group(1))
+		self.assertEqual(fitted, ui.px((len('later = Not available') + 1) * self.loaded['_live_test.modules.ui.style'].CH))
+		# taken away with a minus: a cross is what closes a tab
+		icons = self.loaded['_live_test.modules.ui.icons']
+		self.assertIn(icons.icon_data_uri('minus', ui.tint('muted'), ui.px(icons.ICON_SIZES['minus']) * 2, 1.0, 0.0), pane)
+		ui.window.run_command = Mock()
+		self.click(ui, pane, 'Add a watch')
+		ui.window.run_command.assert_called_once_with('debugger', {'action': 'add_watch_expression'})
+		ui.variables.remove_watch(failed)
+		self.backend.watch.remove.assert_called_once_with(failed)
+		# folded, the heading is all there is of it
+		self.click(ui, pane, 'Expand / collapse Watches')
+		pane = self.variables_pane(ui)
+		self.assertIn('Watches (3)', pane)
+		self.assertNotIn('resp.status', pane)
+
+	def test_a_string_and_a_number_are_in_the_colours_the_scheme_gives_them_in_a_file(self):
+		colours = {'string.quoted.double': '#b07d48', 'constant.numeric': '#2f798a'}
+		self.view.style_for_scope = lambda scope: {'foreground': colours.get(scope, '#606060')}
+		ui = self.make_ui(body=True)
+		ui.render()
+		document = ui.phantoms.update.call_args.args[0][4][1]
+		self.assertIn('.string { color: #b07d48; }', document)
+		self.assertIn('.number { color: #2f798a; }', document)
+		# a scheme with no colour of its own for one (it is the colour of plain text) keeps the green and the blue
+		self.view.style_for_scope = lambda scope: {'foreground': '#606060'}
+		ui.render()
+		document = ui.phantoms.update.call_args.args[0][4][1]
+		self.assertIn('.string { color: color(var(--greenish) min-contrast(var(--background) 4)); }', document)
+		self.assertIn('.number { color: var(--bluish); }', document)
+
+	def test_nothing_watched_leaves_the_variables_as_they_were(self):
+		self.watch()
+		pane = self.variables_pane(self.make_ui(body=True))
+		self.assertNotIn('Watches', pane)
+		self.assertNotIn('class="gap-large"', pane)
+		self.assertIn('Variables', pane)
 
 	def test_tabs_open_the_panel_they_name(self):
 		ui = self.make_ui(body=True)
 		ui.toolbar.select_tab('breakpoints')
 		self.backend.breakpoints_panel.open.assert_called_once_with()
-		ui.toolbar.select_tab('watch')
-		self.backend.watch_panel.open.assert_called_once_with()
 		ui.toolbar.select_tab('debugger')
 		self.backend.callstack.open.assert_called_once_with()
 
@@ -364,44 +423,12 @@ class DashboardLayoutTests(unittest.TestCase):
 		ui.toolbar.select_tab('console')
 		self.backend.callstack.open.assert_called_once()
 
-	def test_watch_with_the_toolbar_in_the_strip_ends_in_a_line_of_input(self):
-		strip_set, view_set = Mock(), Mock()
-		self.sublime.PhantomSet = Mock(side_effect=[strip_set, view_set])
-		self.sublime.LAYOUT_BELOW = 'below'
+	def test_a_dashboard_with_the_toolbar_in_the_strip_fills_the_viewport(self):
 		strip = self.make_strip()
 		self.view.size.return_value = 0
-		ui = self.make_ui(body=True, header_view=strip, layout='watch')
-		self.assertTrue(ui.input_line)
-		# one anchor line per phantom, so the view can keep a legible font for the typed text
-		callback = self.core.edit.call_args.args[1]
-		callback(object())
-		self.assertEqual(self.view.replace.call_args.args[-1], ' \n \n')
-		self.assertEqual(ui.anchor_text, ' \n \n')
-		applied = [call.args for call in self.view.settings().set.call_args_list]
-		self.assertNotIn(('font_size', 2), applied)
-		self.assertNotIn(('auto_complete', False), applied)
-		self.assertIn(('margin', 0), applied)
-		ui.render()
-		# the toolbar in the strip, as on the other tabs, with the back arrow
-		self.assertIn('Back to call stack', strip_set.update.call_args.args[0][0][1])
-		# the view: the tab row, then the one pane, then a spacer under the pane's line and one
-		# under the input line, so the input has air above and below it
-		content = view_set.update.call_args.args[0]
-		inline = self.sublime.LAYOUT_INLINE
-		self.assertEqual([(item[0], item[3]) for item in content], [(0, inline), (2, inline), (3, 'below'), (4, 'below')])
-		self.assertIn('class="tabs"', content[0][1])
-		pane = content[1][1]
-		self.assertIn('Watch (0)', pane)
-		self.assertIn('Type an expression below and press enter', pane)
-		self.assertIn('class="gap-large"', content[2][1])
-		self.assertIn('height:{}px'.format(round(1.6 * ui.font)), content[3][1])
-		# the pane is as tall as its rows, not the viewport and not an estimate of the rows either:
-		# the input line follows right under the last row
-		self.assertNotIn('height:', pane.split('</style>')[-1].split('>')[0])
 		# the other dashboards keep filling the viewport
 		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
 		ui = self.make_ui(body=True, header_view=strip, layout='breakpoints')
-		self.assertFalse(ui.input_line)
 		ui.render()
 		content = ui.view_phantoms.update.call_args.args[0]
 		self.assertEqual([item[0] for item in content], [2, 3, 4])

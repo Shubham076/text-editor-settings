@@ -134,30 +134,37 @@
 			}
 		]
 	},
-	// Enter on the Watch tab adds the expression typed on its input line (or, with the toolbar
-	// above the tabs, moves to its prompt strip). Not while the completion popup is open
+	// The other enter of the console's prompt adds what is typed there as a watch: its value is
+	// then above the variables at every stop, where enter alone prints it once. From the call stack
+	// and the breakpoints too, where it opens the prompt as enter does
 	{
-		"keys": [
-			"enter"
-		],
+		"keys": ["primary+shift+enter"],
 		"command": "debugger",
-		"args": {
-			"action": "watch_enter"
-		},
+		"args": {"action": "console_add_watch"},
 		"context": [
-			{
-				"key": "debugger.output.watch",
-			},
-			{
-				"key": "auto_complete_visible",
-				"operator": "equal",
-				"operand": false
-			},
-			{
-				"key": "overlay_visible",
-				"operator": "equal",
-				"operand": false
-			}
+			{"key": "debugger.output.console"},
+			{"key": "auto_complete_visible", "operator": "equal", "operand": false},
+			{"key": "overlay_visible", "operator": "equal", "operand": false}
+		]
+	},
+	{
+		"keys": ["primary+shift+enter"],
+		"command": "debugger",
+		"args": {"action": "console_add_watch"},
+		"context": [
+			{"key": "debugger.output.debugger"},
+			{"key": "auto_complete_visible", "operator": "equal", "operand": false},
+			{"key": "overlay_visible", "operator": "equal", "operand": false}
+		]
+	},
+	{
+		"keys": ["primary+shift+enter"],
+		"command": "debugger",
+		"args": {"action": "console_add_watch"},
+		"context": [
+			{"key": "debugger.output.breakpoints"},
+			{"key": "auto_complete_visible", "operator": "equal", "operand": false},
+			{"key": "overlay_visible", "operator": "equal", "operand": false}
 		]
 	},
 	{

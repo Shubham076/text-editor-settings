@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+from .. import ui as widgets
 from ..variable_format import PYTHON_GROUPS, value_summary
 from ..views.variable import VariableView, VariableViewState
 from .style import ACTION, CONTROL
@@ -21,30 +22,44 @@ class VariablesPane:
 		self.actions.clear()
 		self.limits.clear()
 
-	def watch(self, width):
+	def watches(self, width):
+		"""The watched expressions, above the variables: what they are in the selected frame
+
+		Only while something is watched: with nothing to show the pane is the variables alone. An
+		expression is added from the prompt of the debug console (`ConsoleOutputPanel.enter`), from
+		the menu of a variable or with the plus here; one that cannot be evaluated in this frame
+		stays in the list and says why.
+		"""
 		ui = self.ui
 		expressions = ui.backend.watch.expressions
-		# no add button: the prompt strip below the Watch panel adds an expression on enter
-		rows = [ui.heading('Watch', 'watch', width, suffix=' ({})'.format(len(expressions)))]
+		if not expressions:
+			return []
+		add = ui.button('plus', 'Add a watch', self.add_watch)
+		rows = [ui.heading('Watches', 'watch', width, actions=add, action_count=1, suffix=' ({})'.format(len(expressions)))]
 		if 'watch' not in ui.state.expanded:
 			return rows
 		for expression in expressions:
 			result = expression.results.get(ui.active_session)
 			variable = result if result is not None and not isinstance(result, Exception) else None
 			if variable and variable.session is ui.active_session and variable.session.is_paused:
-				rows.extend(self.variable_rows(variable, width, on_edit=partial(self.edit_watch, expression), on_remove=partial(self.remove_watch, expression),
-					key='watch:' + expression.value))
+				# no pencil on the row: an expression is changed by removing it and typing it again.
+				# `edit_watch` and the `on_edit` of a row are still there for a row that wants one
+				rows.extend(self.variable_rows(variable, width, on_remove=partial(self.remove_watch, expression), key='watch:' + expression.value))
 			else:
 				# the empty slot is where an evaluated watch has its chevron, so the expressions line up
-				content = ui.slot('', CONTROL) + ui.expression(expression.value, str(result) if isinstance(result, Exception) else 'Not available', 'muted', width - CONTROL - 2 * ACTION)
-				content += ui.button('edit', 'Edit expression', partial(self.edit_watch, expression)) + ui.button('close', 'Remove expression', partial(self.remove_watch, expression))
+				failed = isinstance(result, Exception)
+				content = ui.slot('', CONTROL) + ui.expression(expression.value, str(result) if failed else 'Not available', 'errorish' if failed else 'muted', width - CONTROL - ACTION, fit=True)
+				content += ui.button('minus', 'Remove expression', partial(self.remove_watch, expression))
 				rows.append(ui.row(content))
-		if not expressions:
-			rows.append(ui.row('<span class="muted">Type an expression below and press enter</span>'))
 		return rows
 
+	def add_watch(self):
+		self.ui.run_command('add_watch_expression')
+
 	def edit_watch(self, expression):
-		self.ui.prompt('Edit expression', expression.value, lambda value: self.ui.backend.watch.edit(expression, value))
+		# asked for at the top of the window, where the debugger asks for everything else: the input
+		# panel at the bottom would take the place of this one
+		widgets.InputText(lambda value: self.ui.backend.watch.edit(expression, value.strip()), 'Expression to watch', expression.value).run()
 
 	def remove_watch(self, expression):
 		if expression in self.ui.backend.watch.expressions:
@@ -52,7 +67,10 @@ class VariablesPane:
 
 	def render(self, width):
 		ui = self.ui
-		rows = [ui.heading('Variables', 'variables', width)]
+		rows = self.watches(width)
+		if rows:
+			rows.append('<div class="gap-large"></div>')
+		rows.append(ui.heading('Variables', 'variables', width))
 		if 'variables' not in ui.state.expanded:
 			return rows
 		session = ui.active_session
@@ -100,14 +118,16 @@ class VariablesPane:
 		else:
 			value = value_summary(variable) or ''
 			kind = 'string' if value.startswith(('"', "'")) else 'number' if value.replace('.', '', 1).lstrip('-').isdigit() else 'muted'
-			label = ui.expression(variable.name, value, kind, label_width)
+			# the buttons of a watched expression are right after its text, not at the far end of a
+			# wide pane away from what they act on
+			label = ui.expression(variable.name, value, kind, label_width, fit=on_edit is not None or on_remove is not None)
 			content += ui.link(label, actions.edit_variable if variable.containerVariablesReference else actions.copy_value, 'Inspect / copy ' + variable.name)
 		if variable.memoryReference:
 			content += ui.button('over', 'Open memory', actions.clicked_memory)
 		if on_edit:
 			content += ui.button('edit', 'Edit expression', on_edit)
 		if on_remove:
-			content += ui.button('close', 'Remove expression', on_remove)
+			content += ui.button('minus', 'Remove expression', on_remove)
 		rows = [ui.row(content)]
 		if not variable.has_children or not expanded:
 			return rows

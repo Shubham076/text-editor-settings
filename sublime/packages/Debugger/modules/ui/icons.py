@@ -11,7 +11,7 @@ import zlib
 # Icon sizes in rem, measured from the mockups (toolbar icons 24px, tree chevrons 16px, ...).
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
-	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
+	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'minus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
 	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
@@ -60,11 +60,13 @@ ICONS = {
 	'down': (('poly', ((6, 9), (12, 15), (18, 9)), False),),
 	'up': (('poly', ((18, 15), (12, 9), (6, 15)), False),),
 	'plus': (('line', (12, 5), (12, 19)), ('line', (5, 12), (19, 12))),
+	'minus': (('line', (5, 12), (19, 12)),),  # takes one away: a watched expression
 	'close': (('line', (18, 6), (6, 18)), ('line', (6, 6), (18, 18))),
 	# the cross inside a chip of the bar: the same cross, drawn a little larger and heavier, as the
 	# thin one next to bold text read as a smudge (`STROKES`)
 	'chip-close': (('line', (18, 6), (6, 18)), ('line', (6, 6), (18, 18))),
-	'edit': (('poly', ((2, 22), (3.5, 16.5), (17, 3), (21, 7), (7.5, 20.5)), True), ('line', (15, 5), (19, 9))),
+	# a pencil on its point: the body with a rounded end, and the line where the ferrule is
+	'edit': (('path', 'M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4 M13.5 6.5l4 4'),),
 	'breakpoint': (('disc', (12, 12), 6),),
 	'unchecked': (('arc', (12, 12), 6, 0, 360),),
 	# The breakpoints tab. A checkbox: a filled square with the tick cut out of it, and the empty
