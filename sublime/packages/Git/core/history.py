@@ -14,8 +14,9 @@ a character is 7.45 px wide; `k` scales them to the font here.
 """
 from __future__ import annotations
 import os
+import time
 from html import escape
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import sublime
 from sublime_plugin import EventListener, TextCommand, WindowCommand
@@ -26,6 +27,7 @@ from . import actions, drawn
 __all__ = (
     "git_tab_toggle",
     "git_tab_open_history",
+    "git_tab_refresh",
     "git_tab_select",
     "git_tab_mode",
     "git_tab_stash",
@@ -213,24 +215,90 @@ class git_tab_toggle(WindowCommand):
                 changes.close()
             history.close()
             return
-        w.run_command("git_tab_open_history")
         saved = w.settings().get(REOPEN_KEY)
         w.settings().erase(REOPEN_KEY)
-        c = controllers.get(w.id())
-        if saved and c and c.history.is_valid() and saved.get("repo") == c.data.repo:
-            sublime.set_timeout(lambda: c.history.is_valid() and diff.open_changes(
-                w, saved["repo"], c._left_group(), path=saved.get("path"), staged=bool(saved.get("staged")),
-                commit=saved.get("commit"), label=saved.get("label")), 50)
+
+        def reopen() -> None:
+            c = controllers.get(w.id())
+            if saved and c and c.history.is_valid() and saved.get("repo") == c.data.repo:
+                sublime.set_timeout(lambda: c.history.is_valid() and diff.open_changes(
+                    w, saved["repo"], c._left_group(), path=saved.get("path"), staged=bool(saved.get("staged")),
+                    commit=saved.get("commit"), label=saved.get("label")), 50)
+        open_history(w, reopen)
+
+
+def open_history(window: sublime.Window, then: Optional[Callable[[], None]] = None) -> None:
+    """The Git tab on the window's repository.  The repository is read in the
+    background (a dozen runs of git, the log among them), so a large one does
+    not hold the editor still; `then` runs once the tab is open."""
+    def work() -> None:
+        from .data import read_repo
+        data = read_repo(window)
+
+        def show() -> None:
+            if data and window.is_valid():
+                open_tab(window, data)
+                if then:
+                    then()
+        sublime.set_timeout(show)
+    sublime.set_timeout_async(work)
+
+
+reading: Dict[int, bool] = {}       # window id -> its repository is being read again
+last_read: Dict[int, float] = {}    # window id -> when that last ended
+
+
+def reread(window: Optional[sublime.Window], force: bool = False) -> None:
+    """What the Git tab of `window` shows, read from the repository again in
+    the background: a commit, a checkout or a fetch made in a terminal shows
+    without closing the tab.  Asked for as a view of the window comes to the
+    front or is saved, so not more than once a second unless `force`d (the
+    r key); drawn again only when what was read is not what is shown."""
+    if not window:
+        return
+    wid = window.id()
+    c = controllers.get(wid)
+    if not c or not c.history.is_valid() or not c.data.repo or reading.get(wid):
+        return
+    if not force and time.time() - last_read.get(wid, 0) < 1.0:
+        return
+    reading[wid] = True
+    repo = c.data.repo
+
+    def work() -> None:
+        from .data import read_repo
+        try:
+            data = read_repo(window, repo)
+        finally:
+            reading.pop(wid, None)
+            last_read[wid] = time.time()
+
+        def apply() -> None:
+            c = controllers.get(wid)
+            if data and c and c.history.is_valid() and c.data.repo == repo and not same_data(c.data, data):
+                c.set_data(data, keep=True)
+        sublime.set_timeout(apply)
+    sublime.set_timeout_async(work)
+
+
+def same_data(a: Data, b: Data) -> bool:
+    """Whether two reads of a repository show the same (the function that
+    loads a commit's files is new with every read)."""
+    return a._replace(load_files=None) == b._replace(load_files=None)
+
+
+class git_tab_refresh(WindowCommand):
+    """r in the Git tab: the repository read again, now."""
+
+    def run(self) -> None:
+        reread(self.window, force=True)
 
 
 class git_tab_open_history(WindowCommand):
     """The Git tab with the repository's own history and changes."""
 
     def run(self) -> None:
-        from .data import read_repo
-        data = read_repo(self.window)
-        if data:
-            open_tab(self.window, data)
+        open_history(self.window)
 
 
 def restore_layout(window: sublime.Window, saved: dict) -> None:
@@ -316,10 +384,9 @@ class git_tab_mode(WindowCommand):
     def run(self, mode: str = "toggle") -> None:
         c = controllers.get(self.window.id())
         if c is None or not c.history.is_valid():
-            self.window.run_command("git_tab_open_history")
-            c = controllers.get(self.window.id())
-            if c is None:
-                return
+            # opened in the background: the mode is set once it is there
+            open_history(self.window, lambda: mode != "toggle" and self.run(mode))
+            return
         c.set_mode(("stashes" if c.mode == "history" else "history") if mode == "toggle" else mode)
         self.window.focus_view(c.history)
 
@@ -441,12 +508,16 @@ class GitTabListener(EventListener):
                 # may have changed with no event: check as a Git view comes up.
                 from .scheme import refresh_theme
                 refresh_theme(window)
+            # Coming back from a terminal, or from another application: what
+            # was done to the repository there shows in the tab.
+            reread(window)
 
     def on_load_project(self, window: sublime.Window) -> None:
         from .scheme import refresh_theme
         sublime.set_timeout(lambda: refresh_theme(window), 200)
 
     def on_post_save(self, view: sublime.View) -> None:
+        reread(view.window())
         if (view.file_name() or "").endswith(".sublime-project") and view.window():
             from .scheme import refresh_theme
             window = view.window()

@@ -161,7 +161,9 @@ def status(r: Reader) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
         if x == "?":
             changes.append(("U", path))
             continue
-        if x in "DU" and y in "DU" or (x == "A" and y == "A"):
+        # every unmerged pair: both deleted, both added, and one side added,
+        # deleted or changed against the other
+        if x + y in ("DD", "AU", "UD", "UA", "DU", "AA", "UU"):
             changes.append(("C", path))
             continue
         if x != " ":
