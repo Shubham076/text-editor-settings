@@ -72,8 +72,10 @@ class SelectedLine:
 		return f"""
 			<body id="debugger">
 				<style>
-					html {{
-						/* a note beside the code rather than more code, see `stopped_style` */
+					/* a note beside the code rather than more code, see `stopped_style`. On the reason
+					   alone and not on the whole document: the values beside it have a size of their
+					   own, and one that is a part of this one would be smaller than on every other line */
+					span.reason {{
 						{self.stopped_css()}
 					}}
 					div.content {{
@@ -88,7 +90,7 @@ class SelectedLine:
 					}}
 				</style>
 				{values_html}<div class="content">
-					{name}
+					<span class="reason">{name}</span>
 				</div>
 			</body>
 		"""
