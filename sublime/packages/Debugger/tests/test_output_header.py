@@ -157,7 +157,7 @@ class OutputHeaderTests(unittest.TestCase):
 		self.assertIn('>Call Stack / Variables</a>', html)
 		self.assertNotIn('Breakpoints', html)
 		self.assertNotIn('class="toolbar', html)
-		self.assertEqual(ui.width, 960)
+		self.assertEqual(ui.width, 988)
 		ui.keep_header_visible()
 		self.view.set_viewport_position.assert_not_called()
 		self.core.edit.assert_not_called()

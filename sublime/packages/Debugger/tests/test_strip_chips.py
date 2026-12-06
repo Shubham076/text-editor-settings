@@ -28,7 +28,7 @@ class StripChipsTests(unittest.TestCase):
 		self.backend.session = next((session for session in self.backend.sessions if session.configuration.name == selected), None)
 		return items
 
-	def strip_html(self, width=1040):
+	def strip_html(self, width=1000):
 		strip = self.make_strip()
 		strip.viewport_extent.return_value = (width, 22)
 		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
@@ -129,7 +129,7 @@ class StripChipsTests(unittest.TestCase):
 	def test_tabs_that_do_not_fit_are_counted_before_the_selector_and_the_selected_tab_stays(self):
 		names = ['ps-service-number-{}'.format(index) for index in range(8)]
 		self.configure(names, names[7], running=names)
-		html = self.strip_html(width=740)
+		html = self.strip_html(width=712)
 		chips = self.chips(html)
 		self.assertEqual(chips[-1], (SELECTOR, names[7] + ' · Running'))
 		self.assertEqual(chips[-2][0], 'cfg count')

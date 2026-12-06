@@ -251,8 +251,11 @@ class PanelUI(Renderer):
 		self.line_padding = max(0, int(Settings.line_padding or 0))
 		width, height = self.panel.view.viewport_extent()
 		margin = 0 if self.body else self.view.settings().get('margin', 0) or 0
-		# the strip's own width, less the history arrow Sublime draws at its right end
-		strip_width = max(320, int(self.header_view.viewport_extent()[0] - 40)) if self.header_view else 0
+		# the strip's own width, less what a view keeps to the left of its first character: the bar
+		# is drawn from there, and one any wider than the rest could be scrolled sideways (measured:
+		# a bar of the whole width lays out 10px wider than the viewport). The history arrow Sublime
+		# draws at the right end is outside the viewport, and needs no room kept for it
+		strip_width = max(320, int(self.header_view.viewport_extent()[0] - 12)) if self.header_view else 0
 		self.width = strip_width if self.header_view and not self.body else max(320, int(width - 2 * margin - 20))
 		self.total = (self.width - 2) / self.font
 		self.space = (self.view.em_width() or 1) / self.font if self.body else 0

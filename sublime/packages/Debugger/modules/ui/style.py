@@ -5,6 +5,7 @@ from __future__ import annotations
 CH = 0.602
 # Geometry taken from the mockups (values in rem, 1rem = preview font size).
 PAD = 1.1            # toolbar / tabs / footer horizontal padding
+STRIP_END = 0.3      # the padding at the right end of the fixed strip: its last tool has the room of its own slot around it
 PANE_PAD = 1.3       # debugger pane horizontal padding
 PANE_CONTENT = 56    # widest a lone pane's rows get, so their action icons stay near the text
 STACK_SHARE = 0.2    # the call stack's share of the Debugger tab; the variables take the rest
@@ -76,7 +77,7 @@ a { color: var(--foreground); text-decoration: none; }
 .toolbar.controls-cell { padding-right: $padrem; border-right: 1px solid $line; border-radius: 0 0.4rem 0 0; }
 .toolbar.joined { padding-left: $padrem; padding-right: $padrem; border-left: 1px solid $line; border-right: 1px solid $line; }
 .toolbar.continued { border-radius: 0; }
-.toolbar.strip { border-left: none; border-right: none; border-top: none; border-bottom: none; border-radius: 0; }
+.toolbar.strip { padding-right: 0.3rem; border-left: none; border-right: none; border-top: none; border-bottom: none; border-radius: 0; }
 .brand { color: color(var(--foreground) alpha(0.72)); }
 .picker { padding: 0.43rem 0.95rem; border: 1px solid color(var(--foreground) alpha(0.16)); border-radius: 0.4rem; background-color: color(var(--foreground) alpha(0.08)); font-weight: bold; }
 .cfg { padding: 0.43rem $chippadrem; border: 1px solid color(var(--foreground) alpha(0.16)); border-radius: 0.4rem; color: color(var(--foreground) alpha(0.72)); }

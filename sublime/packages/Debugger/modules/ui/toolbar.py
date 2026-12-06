@@ -12,7 +12,7 @@ from ..views.session_scope import root_of
 from .configuration_picker import ConfigurationPicker
 from .output_tabs import console_panels, terminal_panels
 from .state import session_status
-from .style import CH, CHIP_CROSS, CHIP_CROSS_DROP, CHIP_CROSS_GAP, CHIP_DOT_GAP, CHIP_GAP, CHIP_NAME, CHIP_PAD, CHIP_SHORT, DASHBOARDS, PAD, TAB_NAME, TABS, TOOL, ZW
+from .style import CH, CHIP_CROSS, CHIP_CROSS_DROP, CHIP_CROSS_GAP, CHIP_DOT_GAP, CHIP_GAP, CHIP_NAME, CHIP_PAD, CHIP_SHORT, DASHBOARDS, PAD, STRIP_END, TAB_NAME, TABS, TOOL, ZW
 
 if TYPE_CHECKING:
 	from .panel import PanelUI
@@ -91,8 +91,9 @@ class Toolbar:
 		tail += self.inline_values_tool()
 		tail += ui.tool('breakpoints', 'Show breakpoints', partial(self.select_tab, 'breakpoints'), primary=ui.state.tab == 'breakpoints')
 		tail += ui.tool('settings', 'Debugger settings', self.settings)
-		tail_width = 4 * TOOL + 0.6 + environment_width
-		width = ui.total - 2 * PAD
+		# a little over what the tools take: every slot is rounded to a whole pixel
+		tail_width = 4 * TOOL + 0.3 + environment_width
+		width = ui.total - PAD - STRIP_END
 		cell = 'toolbar joined strip'
 		style = 'style="width:{}px;"'.format(ui.px(width))
 		room = width - lead_width - 1.5 - controls_width - tail_width
