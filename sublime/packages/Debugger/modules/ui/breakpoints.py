@@ -143,7 +143,18 @@ class BreakpointsPane:
 	def note(self, item):
 		'''What was added to a breakpoint, in words, for the line under its name'''
 		words = {CONDITION[0]: 'when', HIT_COUNT[0]: 'hits', LOG[0]: 'logs'}
-		return ' · '.join('{} {}'.format(words[text[0]], read()) for text, read, _ in self.fields(item) if read())
+		notes = ['{} {}'.format(words[text[0]], read()) for text, read, _ in self.fields(item) if read()]
+		if self.removes_once_hit(item):
+			notes.append('once')
+		return ' · '.join(notes)
+
+	@staticmethod
+	def can_remove_once_hit(item) -> bool:
+		'''A breakpoint at a line that stops the program: a logpoint never does, so it is never hit'''
+		return isinstance(item, dap.SourceBreakpoint) and not is_logpoint(item)
+
+	def removes_once_hit(self, item) -> bool:
+		return self.can_remove_once_hit(item) and bool(getattr(item, 'remove_once_hit', False))
 
 	# -- actions ---------------------------------------------------------------------------
 
@@ -261,6 +272,13 @@ class BreakpointsPane:
 		check = ui.button('checked' if item.enabled else 'box', 'Disable' if item.enabled else 'Enable', actions._on_toggle,
 			width=CONTROL, tone='accent' if item.enabled else 'faint', drop=MARK_DROP)
 		rows.add(ui.row(check + ui.slot('', 0.4) + ui.link('Enabled', actions._on_toggle, 'Disable' if item.enabled else 'Enable')), ui.row_height())
+		if self.can_remove_once_hit(item):
+			# for a place to get to once: the first stop there takes the breakpoint away
+			once = self.removes_once_hit(item)
+			toggle = lambda: breakpoints.source.toggle_remove_once_hit(item)
+			title = 'Keep it after it is hit' if once else 'Remove it the first time the program stops here'
+			check = ui.button('checked' if once else 'box', title, toggle, width=CONTROL, tone='accent' if once else 'faint', drop=MARK_DROP)
+			rows.add(ui.row(check + ui.slot('', 0.4) + ui.link('Remove once hit', toggle, title)), ui.row_height())
 
 		# the box: a slot either side of the text for its padding, which minihtml paints but leaves
 		# out of the line when it is padding

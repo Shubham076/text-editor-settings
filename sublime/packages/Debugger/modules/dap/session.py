@@ -924,9 +924,27 @@ class Session(TransportListener, core.Dispose):
 				self.select(thread, None, explicitly=False)
 				self.expand_thread(thread)
 
+			self.remove_breakpoints_hit(thread, stopped)
+
 		self.on_updated_threads(self)
 		self.refresh_threads()
 		self._refresh_state()
+
+	@core.run
+	async def remove_breakpoints_hit(self, thread: Thread, stopped: api.StoppedEvent):
+		'''Takes away the breakpoints that were to be removed once hit, now that the program stopped at them'''
+		source = self.breakpoints.source
+		if not any(breakpoint.remove_once_hit for breakpoint in source):
+			return
+		if stopped.hitBreakpointIds:
+			source.remove_hit(self, stopped.hitBreakpointIds, None, None)
+			return
+		# the adapter did not say which: a stop for a breakpoint is at the ones on the line it stopped on
+		if stopped.reason != 'breakpoint':
+			return
+		frames = await thread.children()
+		if frames and frames[0].source and frames[0].source.path:
+			source.remove_hit(self, None, frames[0].source.path, frames[0].line)
 
 	@core.run
 	async def expand_thread(self, thread: Thread):

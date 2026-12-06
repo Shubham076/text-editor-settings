@@ -180,6 +180,27 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertEqual(ui.backend.breakpoints.set_all_enabled.call_args.args, (False,))
 		ui.backend.breakpoints.remove_all.assert_called_once_with()
 
+	def test_a_breakpoint_that_stops_can_be_removed_once_hit(self):
+		plain, logpoint = self.source_breakpoint(10), self.source_breakpoint(20, logMessage='user is {name}')
+		ui = self.breakpoints_tab(plain, logpoint)
+		source = ui.backend.breakpoints.source
+		source.toggle_remove_once_hit = Mock(side_effect=lambda item: setattr(item, 'remove_once_hit', not getattr(item, 'remove_once_hit', False)))
+		left, right = self.panes(ui)
+		# an empty box under Enabled, and nothing about it in the list
+		self.assertLess(right.index('>Enabled<'), right.index('>Remove once hit<'))
+		self.assertIn('title="Remove it the first time the program stops here"', right)
+		self.assertNotIn('bp-note', re.split(r'<div class="bp(?=[ "])', left)[1])
+		self.click(ui, right, 'Remove it the first time the program stops here')
+		source.toggle_remove_once_hit.assert_called_once_with(plain)
+		left, right = self.panes(ui)
+		# ticked, and the row of the list says so
+		self.assertIn('title="Keep it after it is hit"', right)
+		self.assertIn('once', re.split(r'<div class="bp(?=[ "])', left)[1].replace('&nbsp;', ' '))
+		# a logpoint never stops the program, so there is nothing to tick
+		self.click(ui, left, 'Settings of main.go:20')
+		left, right = self.panes(ui)
+		self.assertNotIn('once hit', right.replace('&nbsp;', ' '))
+
 	def test_selecting_a_breakpoint_shows_its_settings_and_a_field_asks_for_its_text(self):
 		plain, logpoint = self.source_breakpoint(10), self.source_breakpoint(20, logMessage='user is {name}')
 		ui = self.breakpoints_tab(plain, logpoint)

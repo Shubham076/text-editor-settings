@@ -28,6 +28,8 @@ class SourceBreakpoint(Breakpoint):
 		self.dap = api.SourceBreakpoint(line, column, None, None, None)
 		self._file = file
 		self.enabled = enabled
+		# gone after the first time the program stops at it: for a place to get to once
+		self.remove_once_hit = False
 		self.breakpoints = breakpoints
 
 	@property
@@ -66,6 +68,7 @@ class SourceBreakpoint(Breakpoint):
 				'condition': self.dap.condition,
 				'logMessage': self.dap.logMessage,
 				'hitCondition': self.dap.hitCondition,
+				'removeOnceHit': self.remove_once_hit,
 			}
 		)
 
@@ -79,6 +82,7 @@ class SourceBreakpoint(Breakpoint):
 		breakpoint.dap.condition = json['condition']
 		breakpoint.dap.logMessage = json['logMessage']
 		breakpoint.dap.hitCondition = json['hitCondition']
+		breakpoint.remove_once_hit = bool(json.get('removeOnceHit'))
 		return breakpoint
 
 	@property
@@ -373,6 +377,30 @@ class SourceBreakpoints:
 	def toggle_enabled(self, breakpoint: SourceBreakpoint):
 		breakpoint.enabled = not breakpoint.enabled
 		self.updated(breakpoint)
+
+	def toggle_remove_once_hit(self, breakpoint: SourceBreakpoint):
+		# nothing to send: the adapter is not told, the debugger removes it when it is hit
+		breakpoint.remove_once_hit = not breakpoint.remove_once_hit
+		self.updated(breakpoint, send=False)
+
+	def remove_hit(self, session: Session, ids: list[int] | None, file: str | None, line: int | None) -> list[SourceBreakpoint]:
+		'''Removes the breakpoints marked `remove_once_hit` that `session` stopped at, and returns them
+
+		Which were hit is what the adapter said (`ids`, the ids it gave them when they were set).
+		An adapter that does not say is taken to have stopped at the ones on the line of its top frame.
+		'''
+		def hit(breakpoint: SourceBreakpoint):
+			if not breakpoint.remove_once_hit or not breakpoint.enabled or breakpoint.dap.logMessage:
+				return False
+			if ids:
+				result = breakpoint._results.get(session)
+				return bool(result) and result.id is not None and result.id in ids
+			return bool(file) and line is not None and breakpoint.line == line and os.path.normcase(os.path.realpath(breakpoint.file)) == os.path.normcase(os.path.realpath(file))
+
+		removed = [breakpoint for breakpoint in self.breakpoints if hit(breakpoint)]
+		for breakpoint in removed:
+			self.remove(breakpoint)
+		return removed
 
 	def toggle(self, file: str, line: int, column: int | None = None):
 		breakpoint = self.get_breakpoint(file, line, column)

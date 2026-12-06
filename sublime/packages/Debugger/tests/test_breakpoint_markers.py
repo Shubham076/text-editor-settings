@@ -26,6 +26,22 @@ class BreakpointMarkerTests(unittest.TestCase):
 		core.run = lambda function: function
 		core.wait_for_view_to_load = AsyncMock()
 		core.JSON = dict
+
+		class Event:
+			def __init__(self):
+				self.handlers = []
+
+			def add(self, handler):
+				self.handlers.append(handler)
+
+			def __call__(self, *arguments):
+				for handler in self.handlers:
+					handler(*arguments)
+
+			def __class_getitem__(cls, item):
+				return cls
+
+		core.Event = Event
 		core.package_path_relative = lambda component: 'Packages/Debugger/' + component
 		ui = types.ModuleType('_breakpoint_marker_test.ui')
 		cls.images = types.SimpleNamespace(**{
@@ -93,6 +109,50 @@ class BreakpointMarkerTests(unittest.TestCase):
 		# one that both prints and has a condition is a logpoint: it does not stop
 		self.breakpoint.dap.condition, self.breakpoint.dap.logMessage = 'x > 1', 'x is {x}'
 		self.assertEqual(self.breakpoint.gutter_icon, gutter + 'logpoint.png')
+
+	def collection(self, *lines):
+		collection = self.source.SourceBreakpoints()
+		collection.add_breakpoints_to_current_view = Mock()
+		return collection, [collection.add_breakpoint('/src/sample.py', line) for line in lines]
+
+	def test_one_to_remove_once_hit_goes_when_the_adapter_says_it_was_hit(self):
+		collection, (first, second, third) = self.collection(5, 9, 12)
+		session, sent = object(), []
+		collection.on_send.add(sent.append)
+		for index, breakpoint in enumerate((first, second, third)):
+			breakpoint.set_breakpoint_result(session, types.SimpleNamespace(id=index + 1, verified=True, line=None, column=None, message=None))
+		collection.toggle_remove_once_hit(first)
+		collection.toggle_remove_once_hit(second)
+		# ticking it is not sent: the adapter has no part in it
+		self.assertEqual(sent, [])
+		# only the ones the stop names, and of them only the ones that were ticked
+		self.assertEqual(collection.remove_hit(session, [2, 3], None, None), [second])
+		self.assertEqual(collection.breakpoints, [first, third])
+		self.assertEqual(sent, [second])
+		# another session gave them other ids
+		self.assertEqual(collection.remove_hit(object(), [1], None, None), [])
+
+	def test_without_ids_the_ones_on_the_line_it_stopped_on_are_the_ones_hit(self):
+		collection, (first, second) = self.collection(5, 9)
+		for breakpoint in (first, second):
+			collection.toggle_remove_once_hit(breakpoint)
+		self.assertEqual(collection.remove_hit(object(), None, '/src/other.py', 5), [])
+		self.assertEqual(collection.remove_hit(object(), None, '/src/sample.py', 9), [second])
+		# off, or printing instead of stopping, it was not what stopped the program
+		first.enabled = False
+		self.assertEqual(collection.remove_hit(object(), None, '/src/sample.py', 5), [])
+		first.enabled, first.dap.logMessage = True, 'x is {x}'
+		self.assertEqual(collection.remove_hit(object(), None, '/src/sample.py', 5), [])
+		self.assertEqual(collection.breakpoints, [first])
+
+	def test_remove_once_hit_is_kept_with_the_breakpoint(self):
+		self.assertIs(self.breakpoint.into_json()['removeOnceHit'], False)
+		self.breakpoint.remove_once_hit = True
+		saved = self.breakpoint.into_json()
+		self.assertIs(self.source.SourceBreakpoint.from_json(Mock(), saved).remove_once_hit, True)
+		# one saved before there was such a thing
+		del saved['removeOnceHit']
+		self.assertIs(self.source.SourceBreakpoint.from_json(Mock(), saved).remove_once_hit, False)
 
 	def test_the_gutter_images_are_in_the_package_at_the_sizes_of_the_native_circle(self):
 		folder = Path(__file__).resolve().parents[1] / 'contributes' / 'Images' / 'gutter'
