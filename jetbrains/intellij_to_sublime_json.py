@@ -188,6 +188,24 @@ class IntelliJToSublimeJSONConverter:
         # Join with newlines
         return "\n".join(css_vars)
 
+    # Strength of the diff tints over the background: (line, changed words).
+    DIFF_TINT = {'inserted': (0.15, 0.27), 'deleted': (0.12, 0.23)}
+
+    @staticmethod
+    def mix_color(color: str, background: str, amount: float) -> str:
+        """`color` over `background` at `amount` (0..1), as #rrggbb."""
+        c = [int(color.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4)]
+        b = [int(background.lstrip('#')[i:i + 2], 16) for i in (0, 2, 4)]
+        return '#' + ''.join(f'{round(x * amount + y * (1 - amount)):02x}' for x, y in zip(c, b))
+
+    def diff_tints(self, background: str, green: str, red: str) -> Dict:
+        out = {}
+        for name, color in (('inserted', green), ('deleted', red)):
+            line, word = self.DIFF_TINT[name]
+            out[name] = self.mix_color(color, background, line)
+            out[name + '_word'] = self.mix_color(color, background, word)
+        return out
+
     def normalize_color(self, color: str) -> str:
         """Convert color format from IntelliJ to Sublime (add # prefix if missing)."""
         if not color:
@@ -422,6 +440,14 @@ class IntelliJToSublimeJSONConverter:
 
         variables.update(chosen_colors)
         variables.update(chosen_git_colors)
+        # Diff colors from the theme itself: its own green and red (the VCS
+        # gutter colors when it has them, else the palette's) mixed over its
+        # background.  A light tint for an added or deleted line, a deeper
+        # one for the words that changed inside it.
+        variables.update(self.diff_tints(
+            base_colors.get('background', '#ffffff' if is_light_theme else '#1e1e1e'),
+            colors.get('ADDED_LINES_COLOR') or chosen_colors['--greenish'],
+            colors.get('DELETED_LINES_COLOR') or chosen_colors['--redish']))
         # Add base colors as variables
         if 'foreground' in base_colors:
             variables['textcolor'] = base_colors['foreground']
@@ -675,25 +701,25 @@ class IntelliJToSublimeJSONConverter:
                 "name": "Diff Deleted",
                 "scope": "diff.deleted",
                 "foreground": "var(textcolor)",
-                "background": "var(modified)"
+                "background": "var(deleted)"
             },
             {
                 "name": "Diff deleted char",
                 "scope": "diff.deleted.char",
                 "foreground": "var(textcolor)",
-                "background": "var(modified)"
+                "background": "var(deleted_word)"
             },
             {
                 "name": "Diff inserted",
                 "scope": "diff.inserted",
                 "foreground": "var(textcolor)",
-                "background": "var(modified)"
+                "background": "var(inserted)"
             },
             {
                 "name": "Diff inserted char",
                 "scope": "diff.inserted.char",
                 "foreground": "var(textcolor)",
-                "background": "var(modified)"
+                "background": "var(inserted_word)"
             }
         ]
 

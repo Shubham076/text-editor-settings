@@ -11,8 +11,10 @@
         "--purplish": "#e5bb00",
         "--redish": "#9b362b",
         "--yellowish": "#B28C00",
-        "inserted": "#BEE6BE",
-        "deleted": "#e4bbb2",
+        "inserted": "#d5e1cf",
+        "inserted_word": "#bfd6ba",
+        "deleted": "#e7dad2",
+        "deleted_word": "#ddc5bd",
         "modified": "#C2D8F2",
         "textcolor": "#606060",
         "background": "#f1f0e9",
@@ -238,25 +240,25 @@
             "name": "Diff Deleted",
             "scope": "diff.deleted",
             "foreground": "var(textcolor)",
-            "background": "var(modified)"
+            "background": "var(deleted)"
         },
         {
             "name": "Diff deleted char",
             "scope": "diff.deleted.char",
             "foreground": "var(textcolor)",
-            "background": "var(modified)"
+            "background": "var(deleted_word)"
         },
         {
             "name": "Diff inserted",
             "scope": "diff.inserted",
             "foreground": "var(textcolor)",
-            "background": "var(modified)"
+            "background": "var(inserted)"
         },
         {
             "name": "Diff inserted char",
             "scope": "diff.inserted.char",
             "foreground": "var(textcolor)",
-            "background": "var(modified)"
+            "background": "var(inserted_word)"
         },
         {
             "name": "lsp info color",
