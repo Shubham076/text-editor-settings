@@ -5,6 +5,7 @@
     {"caption": "ACP: Threads (Quick Panel)", "command": "acp_threads"},
     {"caption": "ACP: New Thread", "command": "acp_new_thread"},
     {"caption": "ACP: Rename Thread", "command": "acp_rename_thread"},
+    {"caption": "ACP: Open Thread as Text", "command": "acp_open_transcript"},
     {"caption": "ACP: Add MCP Server", "command": "acp_mcp_edit"},
     {"caption": "ACP: Choose Model", "command": "acp_pick", "args": {"what": "model"}},
     {"caption": "ACP: Choose Mode", "command": "acp_pick", "args": {"what": "mode"}},

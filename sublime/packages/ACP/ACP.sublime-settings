@@ -49,7 +49,17 @@
     "env": {},
 
     // Every message to and from the agents, in ACP.log in Sublime's cache folder.
+    // What is written leaves out credentials (env, headers, keys, tokens) and
+    // cuts long text (a file, a reply) to its start.
     "log": true,
+    // All of every message in the log, credentials and files included: for
+    // finding a fault in the protocol, and to turn off again.
+    "log_full": false,
+
+    // Agents read and write files through the editor (so they see unsaved
+    // edits).  That reaches the window's folders only, and for reading the
+    // files open in the window; true lets them reach any path.
+    "fs_outside_project": false,
 
     // The made-up threads the UI was built with.
     "demo_threads": false

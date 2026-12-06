@@ -156,7 +156,10 @@ class Panel:
         # Phantoms an earlier load of the package drew under these keys.
         view.erase_phantoms("acp")
         view.erase_phantoms("acp.hint")
-        self.phantoms = sublime.PhantomSet(view, "acp")
+        # What is drawn over the box, top to bottom: (html, phantom id).
+        self.shown: List[tuple] = []
+        self.cache: Dict = {}         # render.page_parts: a message's HTML
+        self.cache_for = None         # the thread and the look the cache holds
         self.hints = sublime.PhantomSet(view, "acp.hint")
         view.erase_phantoms("acp.chips")
         self.drawn = None
@@ -235,27 +238,54 @@ class Panel:
         if self.mode == "threads":
             rows = self.rows()
             self.sel = max(0, min(self.sel, len(rows) - 1))
-            html = render.threads_page(rows, self.sel, self.query, "acp", c, m)
+            parts = [render.threads_page(rows, self.sel, self.query, "acp", c, m)]
             status = "ACP · {} threads".format(len(self.state["threads"]))
         elif self.mode == "mcp":
             rows = self.mcp_rows()
             self.sel = max(0, min(self.sel, len(rows) - 1))
-            html = render.mcp_page(rows, self.sel, self.query, c, m)
+            parts = [render.mcp_page(rows, self.sel, self.query, c, m)]
             status = "ACP · MCP servers"
         else:
-            html = render.page(t, agent_name(t), self.cwd(), c, m)
+            # The cache is for one thread drawn one way: another thread, or
+            # other colors or sizes, starts it again.
+            look = (id(t), self._key(), m.W, m.k)
+            if self.cache_for != look:
+                self.cache_for = look
+                self.cache.clear()
+            parts = render.page_parts(t, agent_name(t), self.cwd(), c, m, self.cache)
             status = "ACP · {}   ·   {}   ·   turn {}".format(
                 agent_name(t), {"connecting": "starting…", "busy": "working…", "failed": "not connected",
                                 "ready": "ready"}.get(t.get("conn"), "idle"), t.get("turn", 0))
-        self.phantoms.update([sublime.Phantom(sublime.Region(0, 0), html, sublime.LAYOUT_BLOCK, self.navigate)])
+        self.show_parts(parts)
         self._c, self._m = c, m
         self.place_hint()
         self.view.set_status("acp", status)
+        show_attention(self.window)
         self.drawn = self._key()
         if scroll:
             # The phantom's new height is laid out after this call returns.
             self.view.show(self.view.size(), True)
             sublime.set_timeout(lambda: self.view.is_valid() and self.view.show(self.view.size(), True), 60)
+
+    def show_parts(self, parts: List[str]) -> None:
+        """The phantoms over the box become `parts`, top to bottom.
+
+        Sublime stacks the phantoms of one place in the order they were
+        added, so one that changes cannot be replaced where it stands: it
+        would land under the ones after it.  From the first part that
+        differs down, the old ones are taken away and the new ones added,
+        in order.  A streamed chunk changes the last message, so that is
+        one phantom (and the chips under it); what is above is not touched,
+        which is what keeps a long thread quick."""
+        same = 0
+        while same < len(parts) and same < len(self.shown) and self.shown[same][0] == parts[same]:
+            same += 1
+        for _, pid in self.shown[same:]:
+            self.view.erase_phantom_by_id(pid)
+        del self.shown[same:]
+        for html in parts[same:]:
+            pid = self.view.add_phantom("acp", sublime.Region(0, 0), html, sublime.LAYOUT_BLOCK, self.navigate)
+            self.shown.append((html, pid))
 
     def retheme(self, base: str, scroll: bool = False) -> None:
         """A new scheme: back to the user's for a moment so its colors can be
@@ -381,6 +411,7 @@ class Panel:
             when = store.when_text(t.get("updated")) if "updated" in t else t.get("when", "")
             group = store.group_of(t) if "updated" in t else dummy.group_of(t)
             out.append({"index": i, "title": t["title"], "when": "current" if i == self.state["current"] else when,
+                        "flag": render.NEEDS_YOU if waiting(t) else render.WORKING if t.get("conn") == "busy" else "",
                         "snippet": snip, "group": group,
                         "meta": "{} · {} · {} msgs".format(agent_name(t), t["model"], n)})
         order = {g: k for k, g in enumerate(dummy.GROUPS)}
@@ -578,6 +609,63 @@ class Panel:
             msg = t["messages"][int(rest)]
             msg["open"] = not msg.get("open")
             self.draw()
+        elif kind == "retry":
+            self.retry(int(rest))
+        elif kind == "copy":
+            msg = t["messages"][int(rest)]
+            sublime.set_clipboard(msg.get("text", ""))
+            sublime.status_message("ACP: copied")
+            self.show_copied(msg, "msg")
+        elif kind == "code":
+            i, k, what = rest.split(":")
+            msg = t["messages"][int(i)]
+            blocks = render.code_blocks(msg.get("text", ""))
+            if int(k) < len(blocks):
+                self.take_code(blocks[int(k)], what == "insert")
+                if what == "copy":
+                    self.show_copied(msg, int(k))
+
+    def retry(self, i: int) -> None:
+        """An error's retry button: the error goes, and the last message of
+        the user's is sent again with what was attached to it (the agent is
+        started again if that is what failed)."""
+        t = self.thread
+        msgs = t["messages"]
+        if t.get("conn") == "busy" or i != len(msgs) - 1 or msgs[i].get("tone") != "error":
+            return
+        last = next((m for m in reversed(msgs) if m["kind"] == "user"), None)
+        if not last:
+            return
+        del msgs[i]
+        client.send(self.window, t, last["text"], last.get("_context") or [])
+        self.draw(scroll=True)
+
+    def show_copied(self, msg: Dict, what) -> None:
+        """The copy button that was clicked is a check for a moment: `what`
+        is "msg" for the message's own, or the number of its code block."""
+        msg["_copied"] = what
+        self.draw()
+
+        def back() -> None:
+            if msg.get("_copied") == what:
+                del msg["_copied"]
+                if self.view.is_valid():
+                    self.draw()
+        sublime.set_timeout(back, 1500)
+
+    def take_code(self, code: str, insert: bool) -> None:
+        """A code block's links: to the clipboard, or over the selections of
+        the file in front (at its carets when nothing is selected)."""
+        if not insert:
+            sublime.set_clipboard(code)
+            sublime.status_message("ACP: code copied")
+            return
+        view = editor_view(self.window)
+        if not view or view.is_read_only():
+            sublime.status_message("ACP: no file in front to insert into")
+            return
+        view.run_command("acp_put", {"text": code})
+        self.window.focus_view(view)
 
     def open_link(self, url: str) -> None:
         """A link in a message: a web address in the browser, a path (with
@@ -650,8 +738,9 @@ class Panel:
             return
         if not any(m["kind"] == "user" for m in t["messages"]) and t["title"] == "New thread" and not t.get("renamed"):
             t["title"] = title_from(text) or t["title"]
-        t["messages"].append({"kind": "user", "text": text})
         context, t["context"] = t["context"], []
+        # kept with the message, for a retry after an error
+        t["messages"].append({"kind": "user", "text": text, "_context": context})
         t["draft"] = ""
         store.touch(t)
         self.set_composer("")
@@ -903,6 +992,102 @@ def selection_items(window: sublime.Window, view: Optional[sublime.View]) -> Lis
     if not items:
         items.append({"label": name, "path": rel})
     return items
+
+
+def waiting(thread: Dict) -> bool:
+    """Whether the thread's agent waits on a permission card."""
+    return any(m["kind"] == "permission" and not m.get("state") and "rid" in m for m in thread["messages"])
+
+
+def attention_text(window_id: int) -> str:
+    """What the status bar says while threads of the window wait on the user."""
+    st = states.get(window_id)
+    names = [t["title"] for t in st["threads"] if waiting(t)] if st else []
+    if not names:
+        return ""
+    return "ACP ⚠ {} needs you".format("“{}”".format(names[0]) if len(names) == 1 else "{} threads".format(len(names)))
+
+
+def show_attention(window: Optional[sublime.Window], view: Optional[sublime.View] = None) -> None:
+    """The status bar of `view` (or of the window's view in front, and its
+    chat) says whether a thread waits on a permission: it shows whatever
+    file is being looked at, with the panel closed or on another thread."""
+    if not window:
+        return
+    text = attention_text(window.id())
+    p = panels.get(window.id())
+    for v in {x.id(): x for x in (view, window.active_view(), p.view if p else None) if x and x.is_valid()}.values():
+        if text:
+            v.set_status("acp_wait", text)
+        else:
+            v.erase_status("acp_wait")
+
+
+def needs_you(window_id: int, thread: Dict) -> None:
+    """A permission card arrived.  Looked at (the panel in front on that
+    thread) it speaks for itself; otherwise the status bar says so at once,
+    and keeps saying it until it is answered (show_attention)."""
+    window = next((w for w in sublime.windows() if w.id() == window_id), None)
+    if not window:
+        return
+    show_attention(window)
+    p = panels.get(window_id)
+    seen = p and p.view.is_valid() and p.mode == "chat" and p.thread is thread and window.active_view() == p.view
+    if not seen:
+        window.status_message("ACP: “{}” is waiting for your permission".format(thread["title"]))
+
+
+def transcript(thread: Dict, agent: str) -> str:
+    """The thread as Markdown text: what was said, the tools run and what
+    they printed."""
+    out = ["# " + thread["title"], ""]
+    for m in thread["messages"]:
+        kind = m["kind"]
+        if kind in ("user", "agent"):
+            out += ["## " + ("You" if kind == "user" else agent), "", m.get("text", "").rstrip(), ""]
+        elif kind == "thought" and m.get("text", "").strip():
+            out += ["> " + line for line in m["text"].strip().splitlines()] + [""]
+        elif kind == "tool":
+            out += ["- {} ({})".format(m.get("title") or "tool", m.get("status") or "")]
+            if m.get("text", "").strip():
+                out += ["", "```", m["text"].rstrip(), "```"]
+            out.append("")
+        elif kind == "plan":
+            out += ["- [{}] {}".format("x" if e.get("status") == "completed" else " ", e.get("content", ""))
+                    for e in m.get("entries") or []] + [""]
+        elif kind == "permission":
+            out += ["- permission: {} {} ({})".format(m.get("title", ""), m.get("command", ""), m.get("chosen") or m.get("state") or "waiting"), ""]
+        elif kind == "notice":
+            out += ["_{}_".format(m.get("text", "").strip()), ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+class acp_open_transcript(sublime_plugin.WindowCommand):
+    """The current thread as text in a tab of its own, where it can be
+    selected, searched and copied (the panel draws it as a picture)."""
+
+    def run(self) -> None:
+        p = panels.get(self.window.id())
+        t = p.thread if p else None
+        if not t:
+            sublime.status_message("ACP: no thread open")
+            return
+        text = transcript(t, agent_name(t))
+        self.window.focus_group(p.left_group())
+        v = self.window.new_file()
+        v.set_name(t["title"])
+        v.set_scratch(True)
+        v.assign_syntax("Packages/Markdown/Markdown.sublime-syntax")
+        v.run_command("append", {"characters": text})
+        v.set_read_only(True)
+
+
+class acp_put(sublime_plugin.TextCommand):
+    """A code block from the chat over each selection of this file."""
+
+    def run(self, edit, text: str = "") -> None:
+        for r in reversed(list(self.view.sel())):
+            self.view.replace(edit, r, text)
 
 
 class acp_erase(sublime_plugin.TextCommand):
@@ -1469,6 +1654,7 @@ class AcpListener(sublime_plugin.EventListener):
         if is_orphan(view):
             adopt_later(view, "on_activated")
             return
+        show_attention(view.window(), view)
         # A project's own scheme, or the system's light/dark switch, has no
         # event: look again when the panel comes to the front.
         if is_chat(view) and view.window():
@@ -1490,7 +1676,7 @@ class AcpListener(sublime_plugin.EventListener):
 
 
 __all__ = [
-    "acp_toggle_panel", "acp_add_selection", "acp_erase", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
+    "acp_toggle_panel", "acp_add_selection", "acp_erase", "acp_put", "acp_open_transcript", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
     "acp_mcp_edit", "acp_insert_at", "acp_quit",
     "acp_send", "acp_stop", "acp_replace", "acp_guard", "acp_join", "acp_noop", "AcpListener",
 ]

@@ -23,7 +23,7 @@ import sublime
 META_KEYS = ("id", "title", "provider", "model", "mode", "cwd", "created", "updated",
              "pinned", "renamed", "turn", "draft")
 # Message keys that only mean something while the panel runs.
-RUNTIME = ("rid", "streaming", "_shown", "_failed_shown", "frame")
+RUNTIME = ("rid", "streaming", "_shown", "_failed_shown", "_copied", "_context", "retry", "frame")
 _pending: Dict[str, int] = {}
 
 

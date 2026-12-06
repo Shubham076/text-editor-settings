@@ -98,6 +98,26 @@ HTTP and SSE go only to agents that support them. A project can add more in its 
 
 Every message to and from the agents is in `ACP.log` in Sublime's cache folder
 (`~/Library/Caches/Sublime Text/Cache/ACP.log`), with each agent's stderr; `"log": false` stops it.
+What is written leaves out credentials (`env`, `headers`, keys, tokens) and cuts long text
+(a file, a reply) to its start; `"log_full": true` writes all of it, to find a fault in the
+protocol. The file is readable by you alone.
+
+Agents read and write files through the editor, so they see unsaved edits. That reaches the
+window's folders only (and, for reading, the files open in the window); a path outside them is
+refused with an error the agent sees. `"fs_outside_project": true` lifts the limit.
+
+The panel draws the thread as a picture, so its text cannot be selected. Each message has
+**copy** (its Markdown), each code block **copy** and **insert at cursor** (over the selections
+of the file in front), and "ACP: Open Thread as Text" opens the whole thread in a tab where it
+can be selected and searched.
+
+Over the box, on the right: how full the context is (`ctx 5% · 46k / 1M`) and the session's
+cost, when the agent reports them. The agent's own title for a thread names it until you
+rename it.
+
+A thread whose agent waits on a permission card says so in the status bar of whatever file is
+in front (`ACP ⚠ “title” needs you`) until it is answered, and in the thread list, where a
+thread at work says `working…`.
 
 ## The thread list
 

@@ -62,6 +62,10 @@ class Client:
             p = panels.get(window_id)
             if p and p.view.is_valid():
                 p.draw(scroll=scroll and p.mode == "chat")
+            else:
+                # no panel to draw: the status bar still says who waits
+                from .chat import show_attention
+                show_attention(next((w for w in sublime.windows() if w.id() == window_id), None))
         sublime.set_timeout(go, 40)
 
     # Sessions
@@ -307,17 +311,28 @@ class Client:
                                            "command": str(detail), "options": params.get("options") or [],
                                            "state": None})
                 self.redraw(wid)
+                from . import chat
+                chat.needs_you(wid, thread)
             elif method == "fs/read_text_file":
-                agent.respond(rid, {"content": read_text(params.get("path", ""), params.get("line"), params.get("limit"))})
+                path = allowed_path(self.window_of(params.get("sessionId")), params.get("path", ""), False)
+                agent.respond(rid, {"content": read_text(path, params.get("line"), params.get("limit"))})
             elif method == "fs/write_text_file":
-                write_text(params.get("path", ""), params.get("content", ""))
+                path = allowed_path(self.window_of(params.get("sessionId")), params.get("path", ""), True)
+                write_text(path, params.get("content", ""))
                 agent.respond(rid, {})
             else:
                 agent.respond(rid, error={"code": -32601, "message": "method not found: " + method})
         except FileNotFoundError as e:
             agent.respond(rid, error={"code": -32002, "message": str(e)})
+        except PermissionError as e:
+            agent.respond(rid, error={"code": -32000, "message": str(e)})
         except Exception as e:
             agent.respond(rid, error={"code": -32603, "message": str(e)})
+
+    def window_of(self, sid: Optional[str]) -> Optional[sublime.Window]:
+        """The window whose thread holds the session `sid`."""
+        hit = self.sessions.get(sid)
+        return next((w for w in sublime.windows() if hit and w.id() == hit[0]), None)
 
     def agent_exited(self, agent, stderr_tail: str) -> None:
         for sid, (wid, thread) in list(self.sessions.items()):
@@ -424,6 +439,20 @@ def apply_update(thread: Dict, u: Dict) -> None:
     elif kind == "available_commands_update":
         thread["commands"] = [("/" + c.get("name", ""), c.get("description", ""))
                               for c in u.get("availableCommands") or []]
+    elif kind == "usage_update":
+        # How full the context is, and what the session has cost so far.
+        used, size = u.get("used"), u.get("size")
+        if isinstance(used, (int, float)) and isinstance(size, (int, float)) and size > 0:
+            thread["ctx_used"], thread["ctx_size"] = int(used), int(size)
+            thread["ctx_pct"] = max(1, int(round(100.0 * used / size))) if used else 0
+        cost = u.get("cost")
+        if isinstance(cost, dict) and isinstance(cost.get("amount"), (int, float)):
+            thread["cost"] = (float(cost["amount"]), cost.get("currency") or "USD")
+    elif kind == "session_info_update":
+        # The agent's own name for the thread, unless the user gave it one.
+        title = (u.get("title") or "").strip()
+        if title and not thread.get("renamed"):
+            thread["title"] = title
     elif kind == "current_mode_update":
         thread["mode"] = u.get("currentModeId") or thread.get("mode")
     elif kind == "config_option_update":
@@ -573,6 +602,39 @@ def mcp_servers(window: sublime.Window, agent) -> tuple:
     if getattr(agent, "key", "") == "local":
         return [], []
     return out, skipped
+
+
+# What an agent may reach through the client ----------------------------------
+
+def inside(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:      # another drive
+        return False
+
+
+def allowed_path(window: Optional[sublime.Window], path: str, write: bool) -> str:
+    """`path` when the agent may read (or `write`) it through the editor,
+    else a PermissionError that says why, which goes back to the agent.
+
+    The project is the limit: the window's folders (or, with none, the
+    folder the session runs in).  A file the user has open in the window may
+    be read wherever it is.  Symlinks and .. are resolved first, so neither
+    leads out.  "fs_outside_project": true in the settings lifts the limit."""
+    if not path or not os.path.isabs(path):
+        raise PermissionError("the path must be absolute: {!r}".format(path))
+    real = os.path.realpath(path)
+    if acp.settings().get("fs_outside_project", False):
+        return real
+    if window is None:
+        raise PermissionError("no window for this session")
+    roots = [os.path.realpath(f) for f in window.folders()] or [os.path.realpath(cwd_for(window))]
+    if any(inside(real, root) for root in roots):
+        return real
+    if not write and window.find_open_file(path):
+        return real
+    raise PermissionError("{} is outside the project ({}); set \"fs_outside_project\": true in ACP.sublime-settings "
+                          "to let agents {} files anywhere".format(path, ", ".join(roots), "write" if write else "read"))
 
 
 # The client's file system: open buffers win over the disk ---------------------

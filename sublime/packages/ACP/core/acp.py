@@ -19,6 +19,7 @@ folder when the setting "log" is on.
 from __future__ import annotations
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -35,15 +36,54 @@ def settings() -> sublime.Settings:
     return sublime.load_settings("ACP.sublime-settings")
 
 
-def log(line: str) -> None:
+SECRET_KEYS = re.compile(r"(env|headers?|authorization|api[_-]?key|token|secret|password|cookie)$", re.I)
+LOG_TEXT = 200      # a longer string is cut in the log: a file, a reply, a diff
+
+
+def redacted(value: Any, key: str = "") -> Any:
+    """`value` as it may be written to the log: what is under a key that
+    holds credentials (env, headers, a token, a key) is left out whole, and
+    a long string (the text of a file, a tool's output) is cut to its start.
+    The log is for reading the protocol, not for keeping what went over it."""
+    if SECRET_KEYS.search(key) and value not in (None, "", [], {}):
+        if isinstance(value, dict):
+            return {k: "***" for k in value}
+        if isinstance(value, list):
+            return [dict(v, value="***") if isinstance(v, dict) and "value" in v else "***" for v in value]
+        return "***"
+    if isinstance(value, dict):
+        return {k: redacted(v, str(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redacted(v, key) for v in value]
+    if isinstance(value, str) and len(value) > LOG_TEXT:
+        return "{}… ({} chars)".format(value[:LOG_TEXT], len(value))
+    return value
+
+
+def log_message(name: str, arrow: str, msg: Any) -> None:
+    """A message to or from an agent, in the log: redacted unless the
+    "log_full" setting asks for all of it."""
+    if not settings().get("log", True):
+        return
+    full = settings().get("log_full", False)
+    try:
+        text = json.dumps(msg if full else redacted(msg), ensure_ascii=False)
+    except Exception:
+        text = "(a message that cannot be written)"
+    log("[{}] {} {}".format(name, arrow, text), limit=None if full else 4000)
+
+
+def log(line: str, limit: Optional[int] = 4000) -> None:
     if not settings().get("log", True):
         return
     try:
         path = os.path.join(sublime.cache_path(), "ACP.log")
         if os.path.exists(path) and os.path.getsize(path) > 4_000_000:
             os.replace(path, path + ".old")
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write("{} {}\n".format(time.strftime("%H:%M:%S"), line[:4000]))
+        # the user's alone to read: it still says which files and commands
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write("{} {}\n".format(time.strftime("%H:%M:%S"), line[:limit] if limit else line))
     except Exception:
         pass
 
@@ -106,6 +146,7 @@ class Connection:
         self.pending: Dict[int, Callable[[Any, Optional[RpcError]], None]] = {}
         self.lock = threading.Lock()
         self.stderr_tail: List[str] = []
+        self.err_thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
         log("[{}] start {} in {}".format(self.name, " ".join(self.command), self.cwd))
@@ -114,15 +155,16 @@ class Connection:
         self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd=self.cwd, env=self.env, bufsize=0,
                                      start_new_session=True)
+        self.err_thread = threading.Thread(target=self._read_err, daemon=True)
+        self.err_thread.start()
         threading.Thread(target=self._read, daemon=True).start()
-        threading.Thread(target=self._read_err, daemon=True).start()
 
     def alive(self) -> bool:
         return bool(self.proc and self.proc.poll() is None)
 
     def _write(self, msg: Dict) -> None:
         data = json.dumps(msg, ensure_ascii=False)
-        log("[{}] → {}".format(self.name, data))
+        log_message(self.name, "→", msg)
         if not self.alive():
             raise RpcError({"code": -32603, "message": "the agent is not running"})
         with self.lock:
@@ -163,11 +205,12 @@ class Connection:
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
-            log("[{}] ← {}".format(self.name, line))
             try:
                 msg = json.loads(line)
             except ValueError:
+                log("[{}] ← (not a message) {}".format(self.name, line[:LOG_TEXT]))
                 continue  # an agent printing something else on stdout
+            log_message(self.name, "←", msg)
             if not isinstance(msg, dict):
                 continue  # valid JSON but no message (a number, a list)
             if "method" in msg and "id" in msg:
@@ -180,6 +223,9 @@ class Connection:
                     err = RpcError(msg["error"]) if msg.get("error") else None
                     main(cb, msg.get("result"), err)
         code = self.proc.wait()
+        # the other thread may still be reading what the agent printed last
+        if self.err_thread:
+            self.err_thread.join(1.0)
         tail = "\n".join(self.stderr_tail[-12:])
         log("[{}] exited {}".format(self.name, code))
         for cb in list(self.pending.values()):
@@ -271,6 +317,15 @@ class Agent:
         self.conn.request("initialize", params, done)
 
     def _failed(self, text: str) -> None:
+        # What the agent printed as it went down is the reason (npm cannot
+        # sign in, node is missing, a key is not set): it goes with the
+        # error, and the command, so the notice says what to fix.
+        conn = getattr(self, "conn", None)
+        tail = "\n".join(l for l in (conn.stderr_tail[-12:] if conn else []) if l.strip())
+        if tail and tail not in text:
+            text += "\n" + tail
+        if conn and "`" not in text:
+            text += "\ncommand: " + " ".join(conn.command)
         self.state = "failed"
         self.error = text
         log("[{}] {}".format(self.name, text))

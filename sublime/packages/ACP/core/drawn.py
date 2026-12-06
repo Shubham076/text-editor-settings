@@ -231,6 +231,13 @@ def _distance(shape: tuple, x: float, y: float, half: float) -> float:
 ICONS: Dict[str, List[tuple]] = {
     "trash": path("M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 "
                   "M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"),
+    # Lucide's copy, as the Markdown preview draws it: the front sheet and
+    # the corner of the one behind it.  The check it turns into once copied.
+    "copy": path("M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2 "
+                 "M4 16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2"),
+    "check": path("M5 12.5l5 5l9.5 -10.5"),
+    # Tabler's refresh: try again.
+    "retry": path("M20 11a8.1 8.1 0 0 0 -15.5 -2 M4 5v4h4 M4 13a8.1 8.1 0 0 0 15.5 2 M20 19v-4h-4"),
 }
 STROKE = 2.0
 ICON_SCALE = 0.84
