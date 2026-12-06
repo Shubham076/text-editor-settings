@@ -125,7 +125,7 @@ a { color: var(--foreground); text-decoration: none; }
 .frame { padding-top: 0.57rem; padding-bottom: 0.57rem; margin-top: 0.1rem; margin-bottom: 0.1rem; padding-left: 0.9rem; padding-right: 0.9rem; border-radius: 0.3rem; white-space: nowrap; }
 .frame.selected { background-color: $selection; }
 .selected a, .selected .muted { color: var(--foreground); }
-.btn { padding: 0.32rem 0.7rem; border-radius: 0.35rem; background-color: color(var(--foreground) alpha(0.14)); color: var(--foreground); }
+.btn { font-weight: normal; padding: 0.32rem 0.7rem; border-radius: 0.35rem; background-color: color(var(--foreground) alpha(0.14)); color: var(--foreground); }
 .btn.off { background-color: color(var(--foreground) alpha(0.06)); color: color(var(--foreground) alpha(0.4)); }
 .bp { padding-top: $rowpadrem; padding-bottom: $rowpadrem; padding-left: 0.4rem; padding-right: 0.4rem; border-radius: 0.35rem; white-space: nowrap; }
 .bp.selected { background-color: $selection; }
