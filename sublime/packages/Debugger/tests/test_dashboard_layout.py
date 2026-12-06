@@ -151,7 +151,7 @@ class DashboardLayoutTests(unittest.TestCase):
 			self.source_breakpoint(30, condition='count > 3', hitCondition='>= 2'))
 		left, right = self.panes(ui)
 		self.assertIn('Breakpoints (3)', left)
-		rows = re.split(r'<div class="bp(?=[ "])', left)[1:]
+		rows = [row.replace('&nbsp;', ' ') for row in re.split(r'<div class="bp(?=[ "])', left)[1:]]
 		self.assertEqual(len(rows), 3)
 		icons = self.loaded['_live_test.modules.ui.icons']
 		mark = lambda name: icons.icon_data_uri(name, ui.tint('danger'), ui.px(icons.ICON_SIZES[name]) * 2, 1.0,
@@ -160,8 +160,12 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertIn('main.go:10', rows[0])
 		self.assertIn(mark('breakpoint'), rows[0])
 		self.assertNotIn('bp-note', rows[0])
-		# every row ends in the bin that removes it
-		self.assertTrue(all('title="Remove main.go:{}"'.format(line) in row for line, row in zip((10, 20, 30), rows)))
+		# a click anywhere on a row selects it: the name and the line under it are links that
+		# reach the end of the row, and there is nothing else on it to click but the checkbox
+		width = len(re.search(r'title="Settings of main.go:10">.*?<span class="">([^<]*)</span></a>', rows[0]).group(1))
+		self.assertGreater(width, 40)
+		self.assertGreater(len(re.search(r'class="bp-note"><a [^>]*>([^<]*)</a>', rows[1]).group(1)), width)
+		self.assertNotIn('Remove main.go', left)
 		# a logpoint and a conditional one have their own mark, and what was added in words
 		self.assertIn(mark('logpoint'), rows[1])
 		self.assertIn('logs user is {name}', rows[1])
@@ -213,7 +217,7 @@ class DashboardLayoutTests(unittest.TestCase):
 		ui = self.breakpoints_tab(self.source_breakpoint(10, condition=condition))
 		left, right = self.panes(ui)
 		# the list has one line for it, ending in an ellipsis
-		note = re.search(r'">([^<]*)</span></span></div>', left.split('class="bp-note">')[1]).group(1)
+		note = re.search(r'<a [^>]*>([^<]*)</a>', left.split('class="bp-note">')[1]).group(1).replace('&nbsp;', ' ').strip()
 		self.assertTrue(note.startswith('when part_0 &gt; 0 and'))
 		self.assertTrue(note.endswith('…'))
 		self.assertNotIn('part_13', note)

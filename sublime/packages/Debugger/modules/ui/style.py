@@ -22,8 +22,6 @@ FIELD_ROW = 2.9
 FIELD_LABEL = 8.2
 # how far the marks of the tab are drawn down their square, to sit on the middle of the text beside them
 MARK_DROP = 2.6
-# ...and the bin at the end of a row, which fills more of its square: any lower and its foot is cut off
-BIN_DROP = 1.4
 TOOLBAR = 3.8
 TABS_HEIGHT = 3.4
 FOOTER = 2.75
@@ -130,7 +128,8 @@ a { color: var(--foreground); text-decoration: none; }
 .btn.off { background-color: color(var(--foreground) alpha(0.06)); color: color(var(--foreground) alpha(0.4)); }
 .bp { padding-top: $rowpadrem; padding-bottom: $rowpadrem; padding-left: 0.4rem; padding-right: 0.4rem; border-radius: 0.35rem; white-space: nowrap; }
 .bp.selected { background-color: $selection; }
-.bp-note { padding-top: 0.15rem; font-size: 0.9rem; color: color(var(--foreground) alpha(0.72)); white-space: nowrap; }
+.bp-note { padding-top: 0.15rem; padding-left: 0.17rem; font-size: 0.9rem; color: color(var(--foreground) alpha(0.72)); white-space: nowrap; }
+.bp-note a { color: color(var(--foreground) alpha(0.72)); }
 .field-row { padding-top: $fieldpadrem; padding-bottom: $fieldpadrem; white-space: nowrap; }
 .field { padding-top: 0.45rem; padding-bottom: 0.45rem; padding-left: 0; padding-right: 0; border: 1px solid color(var(--foreground) alpha(0.2)); border-radius: 0.35rem; background-color: $field; }
 .field.tall { display: inline-block; padding-left: 0.8rem; padding-right: 0.8rem; }

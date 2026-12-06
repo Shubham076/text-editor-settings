@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from .. import dap
 from .. import ui as widgets
 from ..views.breakpoints import BreakpointView
-from .style import ACTION, BIN_DROP, CH, CONTROL, FIELD_LABEL, FIELD_ROW, LIST_SHARE, MARK_DROP, NOTE, PANE_PAD, TEXT_LINE, ZW
+from .style import CH, CONTROL, FIELD_LABEL, FIELD_ROW, LIST_SHARE, MARK_DROP, NOTE, PANE_PAD, TEXT_LINE, ZW
 
 if TYPE_CHECKING:
 	from .panel import PanelUI
@@ -167,6 +167,11 @@ class BreakpointsPane:
 			inner = '<span class="btn small off" title="{}">{}</span>'.format(escape(title + ' · unavailable', quote=True), text)
 		return ui.slot(inner, width, 'right'), width
 
+	def filled_out(self, value, width, scale=1.0):
+		'''`value` as html, cut to `width` rem with an ellipsis or filled out to it with spaces that do not break'''
+		chars = max(1, int(width / (CH * scale)))
+		return escape(self.ui.clip(value, width, scale).ljust(chars)).replace(' ', '&nbsp;')
+
 	def title(self, text, width, buttons, navigate=None):
 		'''A heading with filled buttons at its right end, which go under it when there is no room beside it'''
 		ui = self.ui
@@ -216,15 +221,17 @@ class BreakpointsPane:
 					width=CONTROL, tone='accent' if item.enabled else 'faint', drop=MARK_DROP)
 				mark = ui.slot(ui.icon(self.mark(item), 'danger' if item.enabled else 'faint', drop=MARK_DROP), CONTROL, 'center')
 				label = self.label(item)
-				text = ui.text(label, inner - 2 * CONTROL - 0.4 - ACTION, '' if item.enabled else 'muted')
-				content = ZW + check + mark + ui.slot('', 0.4) + ui.link(text, lambda item=item: self.select(item), 'Settings of ' + label)
-				# the bin of the console's bar, at the end of the row; an exception filter cannot be removed
-				if actions.is_removeable():
-					content += ui.button('bin', 'Remove ' + label, actions.remove, tone='muted', drop=BIN_DROP)
+				select = lambda item=item: self.select(item)
+				# Anywhere on the row selects it, not only its words: a link is clicked on its text and
+				# not on the empty part of a slot, so the text is filled out to the end of the row
+				name = '<span class="{}">{}</span>'.format('' if item.enabled else 'muted', self.filled_out(label, inner - 2 * CONTROL - 0.4))
+				content = ZW + check + ui.link(mark + ui.slot('', 0.4) + name, select, 'Settings of ' + label)
 				height = ui.row_height()
 				note = self.note(item)
 				if note:
-					content += '<div class="bp-note">{}{}</div>'.format(ui.slot('', 2 * CONTROL + 0.4), ui.text(note, inner - 2 * CONTROL - 0.4, '', 0.9))
+					# under the name, which it reaches by the spaces it starts with: they are part of the link
+					indent = round((2 * CONTROL + 0.4) / (CH * 0.9))
+					content += '<div class="bp-note">{}</div>'.format(ui.link(self.filled_out(' ' * indent + note, inner, 0.9), select, note))
 					height += NOTE
 				rows.add('<div class="bp{}">{}</div>'.format(' selected' if item is selected else '', content), height)
 		return rows, selected
