@@ -1043,6 +1043,13 @@ class Controller:
         em = self.history.em_width() or CHAR
         out = [self.gap_px(14 * k)]
         p = self.row_pad()
+        # The location whose history is shown, always in sight: a folded
+        # group hides its row.
+        showing = short_ref(self.data.filter) if self.data.filter else "All branches"
+        out.append('<div title="{}" style="color: {}; padding: {}px 0 {}px {}px;"><span style="color: {};">●</span>&nbsp;{}</div>'.format(
+            escape(showing, quote=True), col.fg, p, p, px(8 * k), col.dot, nb(fit(showing, int(cw / em) - 4))))
+        out.append('<div style="height: {}px; background-color: {};"></div>'.format(max(1, px(k)), col.track))
+        out.append(self.gap_px(6 * k))
         for kind, href, label, current, indent, title in self._side_items():
             if kind == "head":
                 out.append(self.gap_px(4 * k))
@@ -1050,8 +1057,9 @@ class Controller:
                     self.href(lambda h=href: self._side_click(h)), col.muted, p, nb(label)))
                 continue
             on = (href == "all" and not self.data.filter) or (kind == "ref" and href == "ref:" + self.data.filter)
-            room = int(cw / em) - 4 - 2 * indent
-            mark = ('<span style="color: {};">●</span>&nbsp;'.format(col.green) if current
+            room = int(cw / em) - 4 - 2 * max(indent, 1 if on else 0)
+            # ● the location shown; ○ what is checked out, when it is another.
+            mark = ('<span style="color: {};">{}</span>&nbsp;'.format(col.dot, "●" if on else "○") if on or current
                     else "&nbsp;&nbsp;" if indent else "")
             mark = "&nbsp;&nbsp;" * max(0, indent - 1) + mark
             color = col.accent if on else col.muted if kind == "sub" else col.fg
@@ -1423,6 +1431,8 @@ class Colors:
         pal = theme_palette(view)
         self.base = {name: drawn.hex_rgb(c) for name, c in pal.items()}
         self.green = hexc(strong(self.base["green"], bg, 4.6))
+        # A mark, not text: the scheme's green as it is.
+        self.dot = hexc(self.base["green"])
         self.red = hexc(strong(self.base["red"], bg, 4.6))
         self.yellow = hexc(strong(self.base["yellow"], bg, 4.6))
         self.blue = hexc(strong(self.base["blue"], bg, 4.6))

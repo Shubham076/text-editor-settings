@@ -1,12 +1,13 @@
 """
 The Changes tab: a file's changes (or every changed file's) as rhun shows
-them.  On top, the toolbar: unified or side by side, every file or one, the
+them.  In a panel under the editor, where it stays while the diff scrolls,
+the toolbar: unified or side by side, every file or one, the
 previous and next block, "1 of 4 files, not staged +570 -3", Stage All and
 Commit.  Each file has a header with its path, open, restore and stage (or
 unstage); each block of changes a header with restore and stage.
 
 The code lines are the buffer's text, so they keep the file's syntax colors;
-everything else is phantoms: the toolbar on the first line, the headers as
+everything else is phantoms: the toolbar in its panel, the headers as
 blocks between lines, and at the start of each code line its numbers and
 +/- marker, tinted like the line.  Added and deleted lines are tinted with
 scopes of a copy of the user's color scheme (scheme.py).
@@ -41,6 +42,7 @@ HEAD = "git_tab.history_head"     # a view's setting: the timeline of a file's h
                                   # or the panel of some lines' history
 HISTORY_ROWS = 8                  # commits that panel lists at a time
 PANEL = "git_tab_file_history"    # that panel: the icons and the commits, under the diff
+PRIOR = "git_tab.panel_before"   # a window's setting: the panel that was open before that one took its place
 ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
@@ -148,6 +150,8 @@ def untracked_diff(repo: str, path: str) -> FileDiff:
 controllers: Dict[int, "Changes"] = {}
 lefts: Dict[int, "Changes"] = {}      # the "Before" view of a side by side tab -> its tab
 heads: Dict[int, "Changes"] = {}      # the timeline of a file's history -> its tab
+bars: Dict[int, tuple] = {}           # a window -> its input panel with the icons, while it is open, and its phantoms
+shut: set = set()                     # windows where another panel (Find, a prompt) took that panel's place
 
 
 def pairs(lines: List[Tuple[str, str]]):
@@ -328,8 +332,52 @@ def unzoom(window: sublime.Window) -> None:
         window.set_layout(saved)
 
 
+def owner_of(view: Optional[sublime.View]) -> Optional["Changes"]:
+    """The Changes tab a view is, or is a side of."""
+    if view is None:
+        return None
+    return controllers.get(view.id()) or lefts.get(view.id()) or heads.get(view.id())
+
+
+def settle_panel(w: sublime.Window, view: Optional[sublime.View]) -> None:
+    """A Changes tab has its icons in a panel under the editor (some lines'
+    history: its icons and commits) while it is the tab shown; another tab
+    has the panel that was open before, or none."""
+    c = owner_of(view)
+    lines = "output." + PANEL
+    active = w.active_panel()
+    if c and c.head and c.head_panel:
+        if active != lines:
+            keep_panel(w, active)
+            w.run_command("show_panel", {"panel": lines})
+            w.focus_view(view)
+    elif c:
+        shut.discard(w.id())
+        c._draw_bar()
+    elif w.id() in bars or active == lines:
+        bars.pop(w.id(), None)
+        before = w.settings().get(PRIOR)
+        w.settings().erase(PRIOR)
+        if before:
+            w.run_command("show_panel", {"panel": before})
+        else:
+            w.run_command("hide_panel", {"cancel": True})
+
+
+def keep_panel(w: sublime.Window, active: Optional[str]) -> None:
+    """The output panel that is open, to show again after ours."""
+    if active and active.startswith("output.") and active != "output." + PANEL:
+        w.settings().set(PRIOR, active)
+    elif active != "output." + PANEL and w.id() not in bars:
+        w.settings().erase(PRIOR)
+
+
 class GitTabChangesListener(EventListener):
     def on_close(self, view: sublime.View) -> None:
+        if view.id() in controllers:
+            # The last tab closed activates nothing: the panel goes then too.
+            w = controllers[view.id()].window
+            sublime.set_timeout(lambda: w.is_valid() and settle_panel(w, w.active_view()), 50)
         c = controllers.pop(view.id(), None)
         if c and c.window.settings().get(ZOOM):
             # The tab that had the whole editor is closed: the layout comes back.
@@ -353,19 +401,12 @@ class GitTabChangesListener(EventListener):
                 owner.view.close()
 
     def on_activated(self, view: sublime.View) -> None:
-        # Some lines' history has its panel open while its tab is the one shown.
         w = view.window()
         s = view.settings()
-        if not w or s.get(HEAD) or s.get("is_widget") or w.active_group() != (w.get_view_index(view)[0]):
+        # Not for a panel or an input: only a tab says which panel is shown.
+        if not w or view.element() is not None or s.get("is_widget") or w.active_group() != (w.get_view_index(view)[0]):
             return
-        c = controllers.get(view.id()) or lefts.get(view.id())
-        name = "output." + PANEL
-        if c and c.head and c.head_panel:
-            if w.active_panel() != name:
-                w.run_command("show_panel", {"panel": name})
-                w.focus_view(view)
-        elif w.active_panel() == name:
-            w.run_command("hide_panel", {"panel": name})
+        settle_panel(w, view)
 
     def on_activated_async(self, view: sublime.View) -> None:
         c = controllers.get(view.id())
@@ -399,6 +440,7 @@ class Changes:
         self.head_images: Dict[tuple, str] = {}
         self.head_phantoms: Optional[sublime.PhantomSet] = None
         self.head_width = 0
+        self.bar_width = 0
         self.files: Optional[List[FileDiff]] = None
         self.names: List[str] = []
         self.rows: List[Optional[Row]] = []
@@ -665,6 +707,10 @@ class Changes:
         if self.files is not None and (int(self.view.viewport_extent()[0]) != self.width or (
                 self.head and self.head.is_valid() and int(self.head.viewport_extent()[0]) != self.head_width)):
             self.draw()
+        elif self.files is not None and self._shown():
+            got = bars.get(self.window.id())
+            if got and int(got[0].viewport_extent()[0]) != self.bar_width:
+                self._draw_bar()
         sublime.set_timeout(self._tick, 600)
 
     # Drawing
@@ -736,6 +782,52 @@ class Changes:
             self._draw_unified()
         if self.history is not None and self.view.is_valid():
             self._draw_head()
+        if self.view.is_valid():
+            self._draw_bar()
+
+    # The icons: one line in an input panel (Sublime's own, under the editor,
+    # one line tall), where they stay while the diff scrolls.  One panel a
+    # window: the tab shown draws it (settle_panel).  Find or a prompt takes
+    # its place; it is back when the tab is next the one shown.
+
+    def _shown(self) -> bool:
+        return owner_of(self.window.active_view()) is self
+
+    def _draw_bar(self) -> None:
+        if self.paneled() or self.files is None or not self._shown():
+            return
+        w = self.window
+        wid = w.id()
+        got = bars.get(wid)
+        if not got:
+            if wid in shut or w.active_panel() == "input":
+                return      # another panel has the place, or someone's prompt is open
+            keep_panel(w, w.active_panel())
+            focused = w.active_view()
+            mark: list = []
+
+            def closed() -> None:
+                # By another panel (we take ours out of bars before hiding it).
+                if bars.get(wid) and bars[wid][2] is mark:
+                    del bars[wid]
+                    shut.add(wid)
+            v = w.show_input_panel("", "", None, None, closed)
+            s = v.settings()
+            s.set("color_scheme", self.view.settings().get("color_scheme"))
+            s.set("line_padding_top", 0)
+            s.set("line_padding_bottom", 0)
+            v.set_read_only(True)
+            v.erase_phantoms("git_tab_changes_bar")     # the widget is Sublime's one: of the time before
+            got = bars[wid] = (v, sublime.PhantomSet(v, "git_tab_changes_bar"), mark)
+            if focused:
+                w.focus_view(focused)
+        v, phantoms = got[0], got[1]
+        em = self.view.em_width() or CHAR
+        self.bar_width = int(v.viewport_extent()[0])
+        # A panel only just made has no width yet: the tab's own, then (_tick draws again).
+        W = max(px(30 * em), (self.bar_width or int(self.view.viewport_extent()[0])) - 2)
+        phantoms.update([sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, self.col(), self.files or [], True)),
+                                         sublime.LAYOUT_INLINE, self._navigate)])
 
     # A file's history: left of the diff its timeline, a view of its own
     # shown next to the tab (as a side by side view's "Before" side is): a
@@ -778,6 +870,7 @@ class Changes:
         self.head = v
         self.head_panel = True
         self.head_phantoms = sublime.PhantomSet(v, "git_tab_changes_head")
+        keep_panel(w, w.active_panel())
         w.run_command("show_panel", {"panel": "output." + PANEL})
         w.focus_view(self.view)
         return v
@@ -998,14 +1091,14 @@ class Changes:
         v.erase_regions("git_tab_deleted")
         self._words(v, words if self.words else {})
 
-        # Some lines' history has its icons and commits in the panel under the diff (_draw_head_panel).
-        phantoms = [] if self.paneled() else [
-            sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
-                            self._navigate)]
+        # The icons are in the panel under the diff (_draw_bar, _draw_head_panel).
+        phantoms = []
         for line, htmls in blocks.items():
             # At the end of the line, apart from the numbers' phantom at its start.
-            phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
-                                            sublime.LAYOUT_BLOCK, self._navigate))
+            # Line 0 is blank: its headers in it, not under it, so no gap is above them.
+            phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end() if line else 0),
+                                            self._body("".join(htmls)),
+                                            sublime.LAYOUT_BLOCK if line else sublime.LAYOUT_INLINE, self._navigate))
         self._pills(v, pills, col)
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         cell_w = (nw + 2) * em
@@ -1182,15 +1275,12 @@ class Changes:
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
             self._words(view, words[side] if self.words else {})
-            # The changes have the icons and buttons on both sides.  Some lines'
-            # history has them once, in the panel under the two (_draw_head_panel).
-            out = [] if self.paneled() else [
-                sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
-                                sublime.LAYOUT_INLINE, self._navigate)]
+            # The icons are once, in the panel under the two (_draw_bar, _draw_head_panel).
+            out = []
             for line, makers in blocks.items():
-                out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
-                                           self._body("".join(m(W) for m in makers)), sublime.LAYOUT_BLOCK,
-                                           self._navigate))
+                out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end() if line else 0),
+                                           self._body("".join(m(W) for m in makers)),
+                                           sublime.LAYOUT_BLOCK if line else sublime.LAYOUT_INLINE, self._navigate))
             for i, r in enumerate(rows[side]):
                 if r is None:
                     continue
@@ -1246,8 +1336,9 @@ class Changes:
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.view)
                 + '">{}</body>').format(inner)
 
-    def _toolbar(self, W: int, col: Colors, files: List[FileDiff]) -> str:
-        """One line whatever the width: the summary goes first, then the buttons."""
+    def _toolbar(self, W: int, col: Colors, files: List[FileDiff], slim: bool = False) -> str:
+        """One line whatever the width: the summary goes first, then the buttons.
+        `slim`: in the input panel, which has its own edge and is one line tall."""
         k = self.k
         em = self.view.em_width() or CHAR
         I = self.icon
@@ -1309,9 +1400,11 @@ class Changes:
         right = "&nbsp;".join(self.button(l, fn, kinds.get(l, "soft")) for l, fn in labels) if show_buttons else ""
         right_w = int(buttons_px) if show_buttons else 0
         left = "".join(icons) + (summary if show_summary else "")
-        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};'
-                ' border-bottom: 1px solid {line};">{l}{r}</div>').format(
-            w=W - px(8 * k), p=px(6 * k), pl=px(8 * k), bg=col.button_bg, line=col.border,
+        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px;{edge}">{l}{r}</div>').format(
+            w=W - px(8 * k), p=px((3 if slim else 6) * k), pl=px(8 * k),
+            # The panel is the theme's, darker than the page: the page's color under the icons.
+            edge=" background-color: {}; border-radius: {}px;".format(col.bg, px(4 * k)) if slim
+            else " background-color: {}; border-bottom: 1px solid {};".format(col.button_bg, col.border),
             l=cell(W - right_w - px(20 * k), left), r=cell(right_w, right, "right") if right_w else "")
 
     # The whole editor: the layout's lines moved so that this tab's group
