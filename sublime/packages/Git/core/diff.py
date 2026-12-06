@@ -38,6 +38,8 @@ __all__ = (
 SETTING = "git_tab.changes"
 FILE_HISTORY = "git_tab.file_history"    # a view's setting: the tab with a file's (or some lines') history
 HISTORY_ROWS = 8                 # commits it lists at a time
+HEAD = "git_tab.history_head"     # a view's setting: the panel of a file's history
+PANEL = "git_tab_file_history"    # that panel: the icons and the commits, under the diff
 ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
@@ -330,6 +332,10 @@ class GitTabChangesListener(EventListener):
             sublime.set_timeout(lambda: unzoom(c.window), 10)
         if c and c.left and c.left.is_valid():
             c.left.close()
+        if c and c.head:
+            # A file's history closed: its panel goes with it.
+            c.head = None
+            c.window.destroy_output_panel(PANEL)
         owner = lefts.pop(view.id(), None)
         if owner and owner.left is not None and owner.left.id() == view.id():
             # The "Before" side closed by hand: back to one column.
@@ -337,6 +343,21 @@ class GitTabChangesListener(EventListener):
             owner.split = False
             if owner.view.is_valid():
                 sublime.set_timeout(owner.draw, 10)
+
+    def on_activated(self, view: sublime.View) -> None:
+        # A file's history has its panel open while its tab is the one shown.
+        w = view.window()
+        s = view.settings()
+        if not w or s.get(HEAD) or s.get("is_widget") or w.active_group() != (w.get_view_index(view)[0]):
+            return
+        c = controllers.get(view.id()) or lefts.get(view.id())
+        name = "output." + PANEL
+        if c and c.history is not None and c.head:
+            if w.active_panel() != name:
+                w.run_command("show_panel", {"panel": name})
+                w.focus_view(view)
+        elif w.active_panel() == name:
+            w.run_command("hide_panel", {"panel": name})
 
     def on_activated_async(self, view: sublime.View) -> None:
         c = controllers.get(view.id())
@@ -365,7 +386,9 @@ class Changes:
         self.path: Optional[str] = None
         self.one = True
         self.history: Optional[dict] = None     # a file's history (open_file_history), not the changes
-        self.side = "r"
+        self.head: Optional[sublime.View] = None            # ...its panel, with the icons and the commits
+        self.head_phantoms: Optional[sublime.PhantomSet] = None
+        self.head_width = 0
         self.files: Optional[List[FileDiff]] = None
         self.names: List[str] = []
         self.rows: List[Optional[Row]] = []
@@ -521,11 +544,9 @@ class Changes:
         h["first"] = max(0, min(len(h["commits"]) - HISTORY_ROWS, h["first"] + step * HISTORY_ROWS))
         self.draw()
 
-    def _history_block(self, W: int, col: Colors, ghost: bool = False) -> str:
+    def _history_block(self, W: int, col: Colors) -> str:
         """The commits of a file's history, HISTORY_ROWS at a time: version,
-        date, author and message; a click shows what that one changed.
-        `ghost`: a blank block as tall, for the "Before" side of a side by
-        side view."""
+        date, author and message; a click shows what that one changed."""
         h = self.history
         commits = h["commits"] or []
         k = self.k
@@ -547,11 +568,11 @@ class Changes:
 
         def row(cells: List[Tuple[int, str]], color: str, fn: Optional[Callable[[], None]] = None, bg: str = "",
                 title: str = "") -> str:
-            inner = "".join(cell(w * em, "&nbsp;" if ghost else '<span style="color: {};">{}</span>'.format(
+            inner = "".join(cell(w * em, '<span style="color: {};">{}</span>'.format(
                 color, nb(fit(text, w - 1)))) for w, text in cells)
             style = "display: block; text-decoration: none; padding: {0}px 0 {0}px {1}px;{2}".format(
-                pad, px(12 * k), " background-color: {};".format(bg) if bg and not ghost else "")
-            if fn and not ghost:
+                pad, px(12 * k), " background-color: {};".format(bg) if bg else "")
+            if fn:
                 return '<a href="{}" title="{}" style="{}">{}</a>'.format(self.href(fn), escape(title, quote=True), style, inner)
             return '<div style="{}">{}</div>'.format(style, inner)
 
@@ -566,9 +587,8 @@ class Changes:
         older = len(commits) - first - HISTORY_ROWS
         if older > 0:
             out.append(row([(total, "▼ {} older".format(older))], col.muted, lambda: self._page_history(1)))
-        return '<div style="width: {}px; padding: {}px 0 {}px 0;{}">{}</div>'.format(
-            W - px(8 * k), px(4 * k), px(4 * k) + (1 if ghost else 0),
-            "" if ghost else " border-bottom: 1px solid {};".format(col.border), "".join(out))
+        return '<div style="width: {}px; padding: {}px 0 {}px 0;">{}</div>'.format(
+            W - px(8 * k), px(4 * k), px(4 * k), "".join(out))
 
     def _show(self, files: List[FileDiff], names: List[str], top: bool) -> None:
         if not self.view.is_valid():
@@ -578,8 +598,6 @@ class Changes:
         title = os.path.basename(self.path) if self.one and self.path else "Changes"
         self.view.set_name(((self.label or "Commit " + self.commit[:8]) + ": " if self.commit else "") + title
                            if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
-        if self.history is not None:
-            self.view.set_name("History: " + title)
         # One syntax per view: one file shows in its own (Python for a .py
         # and so on), every file together as plain text; inside the Changes
         # syntax (scheme.py), which tints a + or - line and keeps the colors.
@@ -634,7 +652,8 @@ class Changes:
     def _tick(self) -> None:
         if not self.view.is_valid():
             return
-        if int(self.view.viewport_extent()[0]) != self.width and self.files is not None:
+        if self.files is not None and (int(self.view.viewport_extent()[0]) != self.width or (
+                self.head and self.head.is_valid() and int(self.head.viewport_extent()[0]) != self.head_width)):
             self.draw()
         sublime.set_timeout(self._tick, 600)
 
@@ -700,11 +719,55 @@ class Changes:
     def draw(self) -> None:
         if self.split:
             self._draw_split()
-            return
-        if self.left and self.left.is_valid():
-            left, self.left = self.left, None
-            left.close()
-        self._draw_unified()
+        else:
+            if self.left and self.left.is_valid():
+                left, self.left = self.left, None
+                left.close()
+            self._draw_unified()
+        if self.history is not None and self.view.is_valid():
+            self._draw_head()
+
+    # A file's history: the icons and the commits in a panel (Sublime's own,
+    # under the editor), as wide as the window, so that they stay where they
+    # are while the diff scrolls and no line of a side by side view's two
+    # sides runs through them.
+
+    def _head(self) -> sublime.View:
+        w = self.window
+        if not (self.head and self.head.is_valid()):
+            v = w.create_output_panel(PANEL, True)
+            s = v.settings()
+            for key in ("line_padding_top", "line_padding_bottom", "git_tab.pad", "color_scheme", "git_tab.repo"):
+                s.set(key, self.view.settings().get(key))
+            for key, value in {
+                "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False, "word_wrap": False,
+                "highlight_line": False, "scroll_past_end": False, "rulers": [], "draw_white_space": "none",
+                "spell_check": False, "mini_diff": False, "show_definitions": False, "auto_complete": False,
+                "repl": True, HEAD: True,
+            }.items():
+                s.set(key, value)
+            v.run_command("git_tab_changes_replace", {"text": " "})
+            self.head = v
+            self.head_phantoms = sublime.PhantomSet(v, "git_tab_changes_head")
+            w.run_command("show_panel", {"panel": "output." + PANEL})
+            w.focus_view(self.view)
+        return self.head
+
+    def _draw_head(self) -> None:
+        head = self._head()
+        em = self.view.em_width() or CHAR
+        self.head_width = int(head.viewport_extent()[0])
+        # A panel only just made has no width yet: the tab's own, then (_tick draws again).
+        W = max(px(30 * em), (self.head_width or int(self.view.viewport_extent()[0])) - 2)
+        col = self.col()
+        title = os.path.basename(self.path) if self.path else "file"
+        self.view.set_name("History: " + title)
+        self.head_phantoms.update([
+            sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, self.files or [])),
+                            sublime.LAYOUT_INLINE, self._navigate),
+            sublime.Phantom(sublime.Region(head.size()), self._body(self._history_block(W, col)),
+                            sublime.LAYOUT_BLOCK, self._navigate),
+        ])
 
     def _draw_unified(self) -> None:
         v = self.view
@@ -734,8 +797,6 @@ class Changes:
         deleted_lines: List[int] = []
         pills: List[tuple] = []         # (line, icons, tag): annotations at the line's right edge
         words: Dict[str, List[tuple]] = {"+": [], "-": []}    # (line, start, end): what changed in it
-        if self.history is not None:
-            blocks.setdefault(0, []).append(self._history_block(W, col))
         for fi, f in enumerate(files):
             blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
             if not f.hunks:
@@ -798,8 +859,10 @@ class Changes:
         v.erase_regions("git_tab_deleted")
         self._words(v, words if self.words else {})
 
-        phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
-                                    self._navigate)]
+        # A file's history has its icons and commits in a pane of their own above (_draw_head).
+        phantoms = [] if self.history is not None else [
+            sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
+                            self._navigate)]
         for line, htmls in blocks.items():
             # At the end of the line, apart from the numbers' phantom at its start.
             phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
@@ -922,8 +985,6 @@ class Changes:
         words = {"l": {"+": [], "-": []}, "r": {"+": [], "-": []}}
         pills: List[tuple] = []         # (right side line, icons, tag)
         hunk_rows: List[int] = []
-        if self.history is not None:
-            blocks.setdefault(0, []).append(lambda W: self._history_block(W, col, ghost=self.side == "l"))
         for fi, f in enumerate(files):
             at = len(text["r"]) - 1
             blocks.setdefault(at, []).append(lambda W, f=f: self._file_header(f, W, col))
@@ -973,19 +1034,16 @@ class Changes:
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         for side, view in (("l", left), ("r", right)):
             W = widths[side]
-            self.side = side
             view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side]) + "\n"})
             self._assign_syntax(view)
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
             self._words(view, words[side] if self.words else {})
             # The changes have the icons and buttons on both sides.  A file's
-            # history has them once, on the right: its "Before" side has a
-            # bar as tall with its name alone.
-            bar = (self._toolbar(W, col, files) if side == "r" or self.history is None
-                   else self._toolbar(widths["r"], col, files, before=W))
-            out = [sublime.Phantom(sublime.Region(0), self._body(bar),
-                                   sublime.LAYOUT_INLINE, self._navigate)]
+            # history has them once, in the pane above the two (_draw_head).
+            out = [] if self.history is not None else [
+                sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
+                                sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
                 out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
                                            self._body("".join(m(W) for m in makers)), sublime.LAYOUT_BLOCK,
@@ -1045,11 +1103,8 @@ class Changes:
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.view)
                 + '">{}</body>').format(inner)
 
-    def _toolbar(self, W: int, col: Colors, files: List[FileDiff], before: int = 0) -> str:
-        """One line whatever the width: the summary goes first, then the buttons.
-        `before`: the bar of a side by side view's "Before" side, that wide:
-        as tall as the one `W` wide beside it, with "Before" in it and
-        nothing to click."""
+    def _toolbar(self, W: int, col: Colors, files: List[FileDiff]) -> str:
+        """One line whatever the width: the summary goes first, then the buttons."""
         k = self.k
         em = self.view.em_width() or CHAR
         I = self.icon
@@ -1107,15 +1162,6 @@ class Changes:
         right = "&nbsp;".join(self.button(l, fn, kinds.get(l, "soft")) for l, fn in labels) if show_buttons else ""
         right_w = int(buttons_px) if show_buttons else 0
         left = "".join(icons) + (summary if show_summary else "")
-        if before:
-            # What makes the other bar's height, unseen: an icon's box and (if
-            # it shows buttons) a button's, in the bar's own color.
-            W = before
-            left = ('<span style="padding: {}px {}px;">{}</span>'.format(px(3 * k), px(5 * k), self.img("blank", col.strong))
-                    + '<span style="color: {};">Before</span>'.format(col.muted))
-            right_w = px(4 * em) if show_buttons else 0
-            right = ('<span style="color: {0}; background-color: {0}; border: 1px solid {0}; padding: {1}px {2}px;">'
-                     '&nbsp;</span>').format(col.button_bg, px(3 * k), px(8 * k))
         return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};'
                 ' border-bottom: 1px solid {line};">{l}{r}</div>').format(
             w=W - px(8 * k), p=px(6 * k), pl=px(8 * k), bg=col.button_bg, line=col.border,
