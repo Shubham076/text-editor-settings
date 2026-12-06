@@ -255,8 +255,8 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
     words = word_rules(view, base_rules)
     data["rules"] = base_rules + rules(view) + words
     name = os.path.basename(res)
-    if view.settings().get("git_tab.history"):
-        # The history: its selected row is the caret's line, highlighted
+    if view.settings().get("git_tab.history") or view.settings().get("git_tab.history_head"):
+        # The history (and a file's history's timeline): its selected row is the caret's line, highlighted
         # across the whole width in the row tint (phantoms leave gaps that
         # nothing else fills); the caret itself unseen.
         from .history import Colors
