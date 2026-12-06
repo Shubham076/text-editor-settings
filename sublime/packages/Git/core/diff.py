@@ -37,7 +37,10 @@ __all__ = (
 
 SETTING = "git_tab.changes"
 FILE_HISTORY = "git_tab.file_history"    # a view's setting: the tab with a file's (or some lines') history
-HEAD = "git_tab.history_head"     # a view's setting: the timeline of a file's history, left of its diff
+HEAD = "git_tab.history_head"     # a view's setting: the timeline of a file's history, left of its diff,
+                                  # or the panel of some lines' history
+HISTORY_ROWS = 8                  # commits that panel lists at a time
+PANEL = "git_tab_file_history"    # that panel: the icons and the commits, under the diff
 ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
@@ -277,7 +280,7 @@ def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[s
     c.path = path
     c.one = path is not None
     c.history = history
-    if history is not None:
+    if history is not None and not history["lines"]:
         c.split = False     # a file's history has its timeline beside it: the diff is one column
     c.load(top=True)
 
@@ -334,11 +337,8 @@ class GitTabChangesListener(EventListener):
         if c and c.left and c.left.is_valid():
             c.left.close()
         if c and c.head:
-            # A file's history closed: its timeline goes with it.
-            head, c.head = c.head, None
-            heads.pop(head.id(), None)
-            if head.is_valid():
-                head.close()
+            # A file's history closed: its timeline, or its panel, goes with it.
+            c._drop_head()
         owner = heads.pop(view.id(), None)
         if owner and owner.head is not None and owner.head.id() == view.id():
             # The timeline closed by hand: the history's tab closes too.
@@ -351,6 +351,21 @@ class GitTabChangesListener(EventListener):
             owner.left = None
             if owner.view.is_valid():
                 owner.view.close()
+
+    def on_activated(self, view: sublime.View) -> None:
+        # Some lines' history has its panel open while its tab is the one shown.
+        w = view.window()
+        s = view.settings()
+        if not w or s.get(HEAD) or s.get("is_widget") or w.active_group() != (w.get_view_index(view)[0]):
+            return
+        c = controllers.get(view.id()) or lefts.get(view.id())
+        name = "output." + PANEL
+        if c and c.head and c.head_panel:
+            if w.active_panel() != name:
+                w.run_command("show_panel", {"panel": name})
+                w.focus_view(view)
+        elif w.active_panel() == name:
+            w.run_command("hide_panel", {"panel": name})
 
     def on_activated_async(self, view: sublime.View) -> None:
         c = controllers.get(view.id())
@@ -380,6 +395,7 @@ class Changes:
         self.one = True
         self.history: Optional[dict] = None     # a file's history (open_file_history), not the changes
         self.head: Optional[sublime.View] = None            # ...its timeline: the commits, left of the diff
+        self.head_panel = False                             # ...or, for some lines' history, a panel under it
         self.head_images: Dict[tuple, str] = {}
         self.head_phantoms: Optional[sublime.PhantomSet] = None
         self.head_width = 0
@@ -533,6 +549,57 @@ class Changes:
         self.commit = commit
         self.load()
 
+    def _page_history(self, step: int) -> None:
+        h = self.history
+        h["first"] = max(0, min(len(h["commits"]) - HISTORY_ROWS, h["first"] + step * HISTORY_ROWS))
+        self.draw()
+
+    def _history_block(self, W: int, col: Colors) -> str:
+        """The commits of some lines' history, HISTORY_ROWS at a time: version,
+        date, author and message; a click shows what that one changed."""
+        h = self.history
+        commits = h["commits"] or []
+        k = self.k
+        em = self.view.em_width() or CHAR
+        pad = px(3 * k)
+        if not commits:
+            return self._note("No commit changed {}.".format("these lines" if h["lines"] else "this file"), W, col)
+        hashes = [c[0] for c in commits]
+        at = hashes.index(self.commit) if self.commit in hashes else 0
+        first = max(0, min(h["first"], len(commits) - HISTORY_ROWS))
+        if not first <= at < first + HISTORY_ROWS:
+            first = max(0, min(at, len(commits) - HISTORY_ROWS))
+        h["first"] = first
+        total = max(40, int((W - px(24 * k)) / em))
+        date_w = max(len(c[1]) for c in commits) + 2
+        author_w = min(22, max(len(c[2]) for c in commits) + 2)
+        version_w = 10
+        message_w = max(10, total - version_w - date_w - author_w)
+
+        def row(cells: List[Tuple[int, str]], color: str, fn: Optional[Callable[[], None]] = None, bg: str = "",
+                title: str = "") -> str:
+            inner = "".join(cell(w * em, '<span style="color: {};">{}</span>'.format(
+                color, nb(fit(text, w - 1)))) for w, text in cells)
+            style = "display: block; text-decoration: none; padding: {0}px 0 {0}px {1}px;{2}".format(
+                pad, px(12 * k), " background-color: {};".format(bg) if bg else "")
+            if fn:
+                return '<a href="{}" title="{}" style="{}">{}</a>'.format(self.href(fn), escape(title, quote=True), style, inner)
+            return '<div style="{}">{}</div>'.format(style, inner)
+
+        out = [row([(version_w, "Version"), (date_w, "Date"), (author_w, "Author"), (message_w, "Commit Message")],
+                   col.muted)]
+        if first > 0:
+            out.append(row([(total, "▲ {} newer".format(first))], col.muted, lambda: self._page_history(-1)))
+        for commit, date, author, subject in commits[first:first + HISTORY_ROWS]:
+            out.append(row([(version_w, commit[:8]), (date_w, date), (author_w, author), (message_w, subject)],
+                           col.fg, lambda commit=commit: self._pick_commit(commit),
+                           col.selected if commit == self.commit else "", subject))
+        older = len(commits) - first - HISTORY_ROWS
+        if older > 0:
+            out.append(row([(total, "▼ {} older".format(older))], col.muted, lambda: self._page_history(1)))
+        return '<div style="width: {}px; padding: {}px 0 {}px 0;">{}</div>'.format(
+            W - px(8 * k), px(4 * k), px(4 * k), "".join(out))
+
     def _show(self, files: List[FileDiff], names: List[str], top: bool) -> None:
         if not self.view.is_valid():
             return
@@ -587,7 +654,7 @@ class Changes:
             self.rescheming = False
             if self.files is not None and self.view.is_valid():
                 self.draw()
-        for other in (self.left, self.head):
+        for other in (self.left, None if self.head_panel else self.head):
             if other and other.is_valid():
                 apply_scheme(other)
         apply_scheme(self.view, done)
@@ -675,9 +742,68 @@ class Changes:
     # line of commits, newest first, each a dot and its subject; a click
     # shows what that one changed.  It scrolls apart from the diff.
 
+    # Some lines' history: the icons and the commits, a table, in a panel
+    # (Sublime's own, under the editor), as wide as the window, so that they
+    # stay where they are while the diff scrolls and no line of a side by
+    # side view's two sides runs through them.
+
+    def paneled(self) -> bool:
+        return self.history is not None and bool(self.history["lines"])
+
+    def _drop_head(self) -> None:
+        head, self.head = self.head, None
+        if not head:
+            return
+        if self.head_panel:
+            self.window.destroy_output_panel(PANEL)
+        else:
+            heads.pop(head.id(), None)
+            if head.is_valid():
+                head.close()
+
+    def _head_panel(self) -> sublime.View:
+        w = self.window
+        v = w.create_output_panel(PANEL, True)
+        s = v.settings()
+        for key in ("line_padding_top", "line_padding_bottom", "git_tab.pad", "color_scheme", "git_tab.repo"):
+            s.set(key, self.view.settings().get(key))
+        for key, value in {
+            "line_numbers": False, "gutter": False, "margin": 0, "fold_buttons": False, "word_wrap": False,
+            "highlight_line": False, "scroll_past_end": False, "rulers": [], "draw_white_space": "none",
+            "spell_check": False, "mini_diff": False, "show_definitions": False, "auto_complete": False,
+            "repl": True, HEAD: True,
+        }.items():
+            s.set(key, value)
+        v.run_command("git_tab_changes_replace", {"text": " "})
+        self.head = v
+        self.head_panel = True
+        self.head_phantoms = sublime.PhantomSet(v, "git_tab_changes_head")
+        w.run_command("show_panel", {"panel": "output." + PANEL})
+        w.focus_view(self.view)
+        return v
+
+    def _draw_head_panel(self) -> None:
+        head = self._head()
+        em = self.view.em_width() or CHAR
+        self.head_width = int(head.viewport_extent()[0])
+        # A panel only just made has no width yet: the tab's own, then (_tick draws again).
+        W = max(px(30 * em), (self.head_width or int(self.view.viewport_extent()[0])) - 2)
+        col = self.col()
+        self.view.set_name("History: " + (os.path.basename(self.path) if self.path else "file"))
+        self.head_phantoms.update([
+            sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, self.files or [])),
+                            sublime.LAYOUT_INLINE, self._navigate),
+            sublime.Phantom(sublime.Region(head.size()), self._body(self._history_block(W, col)),
+                            sublime.LAYOUT_BLOCK, self._navigate),
+        ])
+
     def _head(self) -> sublime.View:
-        if self.head and self.head.is_valid():
+        if self.head and self.head.is_valid() and self.head_panel == self.paneled():
             return self.head
+        self._drop_head()       # the tab had the other kind of history
+        if self.paneled():
+            return self._head_panel()
+        self.head_panel = False
         w = self.window
         first = self.left if self.left and self.left.is_valid() else self.view
         group, index = w.get_view_index(first)
@@ -721,6 +847,8 @@ class Changes:
         return self.head_images[key]
 
     def _draw_head(self) -> None:
+        if self.paneled():
+            return self._draw_head_panel()
         head = self._head()
         h = self.history
         commits = h["commits"] or []
@@ -870,8 +998,10 @@ class Changes:
         v.erase_regions("git_tab_deleted")
         self._words(v, words if self.words else {})
 
-        phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
-                                    self._navigate)]
+        # Some lines' history has its icons and commits in the panel under the diff (_draw_head_panel).
+        phantoms = [] if self.paneled() else [
+            sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
+                            self._navigate)]
         for line, htmls in blocks.items():
             # At the end of the line, apart from the numbers' phantom at its start.
             phantoms.append(sublime.Phantom(sublime.Region(v.line(v.text_point(line, 0)).end()), self._body("".join(htmls)),
@@ -927,7 +1057,7 @@ class Changes:
         the "Before" side of a side by side view, the tab itself."""
         if not self.view.is_valid():
             return
-        sheets = [v.sheet() for v in (self.head, self.left) if v and v.is_valid()]
+        sheets = [v.sheet() for v in (None if self.head_panel else self.head, self.left) if v and v.is_valid()]
         if sheets:
             self.window.select_sheets(sheets + [self.view.sheet()])
             self.window.focus_view(self.view)
@@ -1052,8 +1182,11 @@ class Changes:
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
             self._words(view, words[side] if self.words else {})
-            out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
-                                   sublime.LAYOUT_INLINE, self._navigate)]
+            # The changes have the icons and buttons on both sides.  Some lines'
+            # history has them once, in the panel under the two (_draw_head_panel).
+            out = [] if self.paneled() else [
+                sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
+                                sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
                 out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
                                            self._body("".join(m(W) for m in makers)), sublime.LAYOUT_BLOCK,
@@ -1139,9 +1272,10 @@ class Changes:
             I("down", "Next change", lambda: self.jump(1)),
             "&nbsp;",
         ]
-        if self.history is not None:
+        if self.history is not None and not self.paneled():
             icons = icons[3:]       # ...nor side by side: its timeline is beside it already
-        icons_px = (8 if zoom else 5) * (px(ICON * k) + 2 * px(5 * k)) + (5 if zoom else 3) * em
+        count, gaps = (8, 5) if zoom else (7, 4) if self.paneled() else (5, 3)
+        icons_px = count * (px(ICON * k) + 2 * px(5 * k)) + gaps * em
         n = len(self.names)
         added = sum(f.added for f in files)
         deleted = sum(f.deleted for f in files)
