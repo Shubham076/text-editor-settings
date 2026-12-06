@@ -30,20 +30,6 @@ HTML = """
 """
 
 
-# the regions that are on the lines with inline values at their end. The stopped line is the
-# region `debugger.selection`
-NOTES_KEY = 'debugger.inline_values'
-
-
-def notes_changed(view: sublime.View):
-	'''The lines the debugger writes at the end of are not the ones they were
-
-	The Git package's inline blame keeps off them, and is told here to look again. Nothing
-	happens without that package: a command nobody has is not run.
-	'''
-	view.run_command('git_inline_blame_refresh')
-
-
 def note_css(view: sublime.View, scope: str, **defaults) -> str:
 	'''The css of a note beside the code of `view`: `scope` is what the colour scheme styles it by'''
 	settings = view.settings()
@@ -147,25 +133,16 @@ class InlineValues:
 			text = inline_values.returned_text(returned)
 			by_line[stopped] = f'{text}, {by_line[stopped]}' if stopped in by_line else text
 
-		ends: list[sublime.Region] = []
 		for line, text in by_line.items():
 			if line == stopped:
 				selected.set_values(text, css, scale)
 				continue
 
 			end = line_region(line).b
-			ends.append(sublime.Region(end, end))
 			self.phantoms.append(ui.RawPhantom(view, sublime.Region(end, end), HTML.format(css, ui.html_escape(text)), layout=sublime.LAYOUT_INLINE))
-
-		# drawn as nothing: these say which lines have a note of the debugger at their end, to
-		# whoever else would write one there (`notes_changed`)
-		view.add_regions(NOTES_KEY, ends, flags=sublime.HIDDEN)
-		notes_changed(view)
 
 	def dispose(self):
 		for phantom in self.phantoms:
 			phantom.dispose()
 		self.phantoms.clear()
-		self.selected.view.erase_regions(NOTES_KEY)
-		notes_changed(self.selected.view)
 		self.selected.set_values('')

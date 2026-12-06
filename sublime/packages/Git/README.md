@@ -34,6 +34,7 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
   for every note beside the code (the Debugger's inline values too);
   `"inline_note.font_face"` and `"inline_note.font_size"` in the
   preferences give it a font.
+  There is none while the Debugger package has a session in the window.
 - Right-click > **Git > Show History for Selection** / **Show History for
   File** (also in the command palette): a History tab with the commits that
   changed the selected lines (or the file), newest first, and under them

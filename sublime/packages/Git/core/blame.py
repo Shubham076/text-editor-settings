@@ -3,7 +3,8 @@ In a file of a repository:
 
 - the inline blame: after the caret's line, who changed it last, when, and
   the commit's subject, muted ("inline_blame" in Git.sublime-settings turns
-  it off; its color, style and font are note_css's);
+  it off; its color, style and font are note_css's; there is none while
+  the Debugger package has a session in the window);
 - the right-click menu's Git > Show History for Selection and Show History
   for File (Context.sublime-menu): a tab with the commits that changed those
   lines, or the file, and what each changed (diff.open_file_history).
@@ -11,6 +12,7 @@ In a file of a repository:
 from __future__ import annotations
 import os
 import re
+import sys
 import time
 from html import escape
 from typing import Dict, Optional, Tuple
@@ -22,7 +24,6 @@ from .runner import Git, toplevel
 
 __all__ = (
     "GitInlineBlameListener",
-    "git_inline_blame_refresh",
     "git_tab_history_for_selection",
     "git_tab_history_for_file",
 )
@@ -31,9 +32,6 @@ KEY = "git_inline_blame"
 DELAY = 250                 # ms the caret rests on a line before git is asked
 ZERO = "0" * 40             # the hash git blames a line not committed yet on
 MAX_CHARS = 110
-# The Debugger's regions on the lines it writes at the end of while stopped:
-# the stopped line ("Stopped: breakpoint") and the lines with inline values.
-DEBUGGER_KEYS = ("debugger.selection", "debugger.inline_values")
 # The scope a color scheme styles the blame with; a rule for
 # "markup.inline-note" is every note beside the code at once (the Debugger's
 # inline values are "markup.inline-note.debugger.value").
@@ -84,6 +82,18 @@ def note_style(view: sublime.View) -> str:
     return note_css(view.style_for_scope(SCOPE), prefs.get("inline_note.font_face"), prefs.get("inline_note.font_size"))
 
 
+def debugging(view: sublime.View) -> bool:
+    """Whether the Debugger package has a session in this view's window: it
+    writes at the end of lines too (inline values, why it stopped), and the
+    blame stays out of the way until the session has ended.  Without the
+    package there is never one."""
+    api = sys.modules.get("Debugger.modules.api")
+    try:
+        return bool(api and api.active_session_count(view.window()) > 0)
+    except Exception:
+        return False
+
+
 def repo_of(path: str) -> Optional[str]:
     folder = os.path.dirname(path)
     if folder not in roots:
@@ -107,12 +117,6 @@ def clear(view: sublime.View) -> None:
         # empty again, and the set that could take it off went with the
         # module that drew it.
         view.erase_phantoms(KEY)
-
-
-def taken(view: sublime.View, row: int) -> bool:
-    """Whether the Debugger writes at the end of this line: the blame after
-    its note would run off the view, or read as more of its values."""
-    return any(view.rowcol(r.begin())[0] == row for key in DEBUGGER_KEYS for r in view.get_regions(key))
 
 
 def blame_line(repo: str, rel: str, line: int, contents: Optional[str]) -> Optional[str]:
@@ -140,13 +144,10 @@ def update(view: sublime.View) -> None:
     """Ask for the caret's line once it has rested there (async thread)."""
     if not view.is_valid() or not is_file_view(view):
         return
-    if not enabled() or len(view.sel()) != 1:
+    if not enabled() or len(view.sel()) != 1 or debugging(view):
         clear(view)
         return
     row = view.rowcol(view.sel()[0].b)[0]
-    if taken(view, row):
-        clear(view)
-        return
     state = (row, view.change_count())
     if shown.get(view.id()) == state:
         return
@@ -165,7 +166,7 @@ def update(view: sublime.View) -> None:
         text = blame_line(repo, rel, row + 1, contents)
         if not text or tokens.get(view.id()) != token or not view.is_valid():
             return
-        if len(view.sel()) != 1 or view.rowcol(view.sel()[0].b)[0] != row or taken(view, row):
+        if len(view.sel()) != 1 or view.rowcol(view.sel()[0].b)[0] != row or debugging(view):
             return
         ps = phantoms.get(view.id())
         if ps is None:
@@ -193,16 +194,6 @@ class GitInlineBlameListener(EventListener):
     def on_close(self, view: sublime.View) -> None:
         for d in (phantoms, shown, tokens):
             d.pop(view.id(), None)
-
-
-class git_inline_blame_refresh(TextCommand):
-    """The Debugger runs this when the lines it writes at the end of change
-    (it stopped, stepped, went on): the blame leaves a line it took, and
-    comes back to one it left."""
-
-    def run(self, edit) -> None:
-        shown.pop(self.view.id(), None)
-        sublime.set_timeout_async(lambda: update(self.view))
 
 
 # Git > Show History for Selection / for File

@@ -43,12 +43,6 @@ class SelectedLine:
 		if thread.stopped_event and thread.stopped_event.reason == 'exception':
 			self.fetch = core.run(self.fetch_exception_info(thread))
 
-		self.notes_changed()
-
-	def notes_changed(self):
-		from .inline_values import notes_changed
-		notes_changed(self.view)
-
 	def html(self) -> str:
 		'''The note at the end of the stopped line: why it stopped, at the right edge of the view
 
@@ -162,4 +156,3 @@ class SelectedLine:
 			self.fetch.cancel()
 		if self.more:
 			self.more.dispose()
-		self.notes_changed()

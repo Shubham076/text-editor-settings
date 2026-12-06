@@ -38,6 +38,8 @@ from .tasks import Tasks
 
 from .source_navigation import SourceNavigationProvider
 from .suggestions import Suggestions
+# what other packages ask the debugger: loaded with it, so that they find it in `sys.modules`
+from . import api as api
 
 
 class Debugger(core.Dispose, dap.Debugger):

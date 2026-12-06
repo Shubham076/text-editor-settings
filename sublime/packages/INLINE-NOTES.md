@@ -65,14 +65,18 @@ What nothing sets is the editor's:
 
 The fade applies only to this fallback. A colour from the scheme is drawn as the scheme has it.
 
-## Two notes on one line
+## Blame and the debugger
 
-While the debugger is stopped, the blame keeps off the lines the Debugger writes at the end
-of: the stopped line and the lines with inline values. It is on every other line as usual, and
-back on those when the program goes on.
+There is no inline blame in a window while the Debugger has a session in it: the Debugger
+writes at the end of lines too, and the two would run into each other. The blame is back with
+the next move of the caret once the session has ended.
 
-The Debugger marks its lines with hidden regions (`debugger.selection`,
-`debugger.inline_values`) and runs the command `git_inline_blame_refresh` when they change.
+The Git package asks the Debugger, when it is loaded, through its api:
+
+```python
+api = sys.modules.get("Debugger.modules.api")
+debugging = bool(api and api.active_session_count(window))   # no window: every window
+```
 
 ## Themes in this repo
 
