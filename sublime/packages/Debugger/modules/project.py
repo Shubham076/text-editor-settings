@@ -386,7 +386,8 @@ class Project:
 		variables['packages'] = sublime.packages_path()
 
 		inputs: dict[str, dap.Input] = {
-			'select_process': SelectProcess(),
+			# the pid of a process picked from a list, under the names it has here and in vscode
+			**dict.fromkeys(('command_pick_process', 'select_process', 'command:pickProcess', 'command:pickMyProcess'), SelectProcess()),
 			# new for every start, so each start asks, and the same for everything started
 			# together, so they are asked once
 			environments.PREFIX: EnvironmentValues(self),

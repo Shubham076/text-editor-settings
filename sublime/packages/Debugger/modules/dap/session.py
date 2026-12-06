@@ -1038,36 +1038,20 @@ class Session(TransportListener, core.Dispose):
 		self.on_updated(self)
 
 	def on_invalidated_event(self, invalidated: api.InvalidatedEvent):
-		areas = invalidated.areas or []
+		"""The adapter says what the client holds is out of date: `areas` of it, or all of it
 
-		# 'all' | 'stacks' | 'threads' | 'variables'
-		invalidate_all = bool(areas)
-		invalidate_threads = False
-		invalidate_variables = False
-		invalidate_stacks = False
+		No areas means everything, as does `all` or an area that is not known here. The frames of
+		a thread are read when they are shown, so `stacks` is answered by reading the threads again.
+		"""
+		areas = invalidated.areas or ['all']
+		everything = any(area not in ('stacks', 'threads', 'variables') for area in areas)
 
-		for area in areas:
-			if area == 'stacks':
-				invalidate_stacks = True
-			elif area == 'threads':
-				invalidate_threads = True
-			elif area == 'variables':
-				invalidate_stacks = True
-			else:
-				# found unhandled area so just invalidate the entire thing
-				invalidate_all = True
-
-		if invalidate_all or invalidate_threads:
+		if everything or 'threads' in areas or 'stacks' in areas:
 			self.refresh_threads()
 
-		if invalidate_all or invalidate_variables:
+		if everything or 'variables' in areas:
 			if self.selected_frame:
 				core.run(self.refresh_scopes(self.selected_frame))
-
-		if invalidate_all or invalidate_stacks:
-			for thread in self.threads:
-				...
-				# if thread.children
 
 	def on_event(self, event: str, body: Any):
 		if not self._transport:

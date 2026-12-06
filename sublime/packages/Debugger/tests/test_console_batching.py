@@ -333,6 +333,29 @@ class ConsoleBatchingTests(unittest.TestCase):
 		console.disable_input_mode()
 		self.assertEqual(phantoms, {})
 
+	def test_what_is_typed_is_remembered_once_and_not_without_end(self):
+		console, buffer, phantoms = self.prompt_console()
+		console.write = Mock()
+		console.enable_input_mode()
+		for text in ('a', 'b', 'a'):
+			buffer[0] += text
+			console.enter()
+		# typed again it is the newest, not there twice
+		self.assertEqual(console._history, ['b', 'a'])
+		console._history[:] = [str(number) for number in range(self.module.HISTORY_LIMIT)]
+		buffer[0] += 'newest'
+		console.enter()
+		self.assertEqual(len(console._history), self.module.HISTORY_LIMIT)
+		self.assertEqual(console._history[-1], 'newest')
+		self.assertEqual(console._history[0], '1')
+
+	def test_the_history_is_the_debuggers_and_is_kept_with_the_projects_data(self):
+		root = Path(self.module.__file__).resolve().parents[1]
+		self.assertIn('self._history: list[str] = debugger.console_history', (root / 'modules' / 'output_panel_console.py').read_text())
+		debugger = (root / 'modules' / 'debugger.py').read_text()
+		self.assertIn("'console_history': self.console_history,", debugger)
+		self.assertIn("self.console_history[:] = [text for text in json.get('console_history', [])", debugger)
+
 	def test_the_other_enter_of_the_prompt_watches_what_is_typed_instead_of_evaluating_it(self):
 		console, buffer, phantoms = self.prompt_console()
 		written = []

@@ -13,29 +13,75 @@ if TYPE_CHECKING:
 	from .project import Project
 
 
+def parse_processes(listing: str, windows: bool = False) -> list[tuple[int, str, str]]:
+	'''(pid, user, command line) of each line of `ps -axo pid=,user=,command=`, or of `tasklist /fo csv /nh`'''
+	found: list[tuple[int, str, str]] = []
+	for line in listing.splitlines():
+		if windows:
+			# "name.exe","1234","Console","1","12,345 K"
+			fields = [field.strip('"') for field in line.strip().split('","')]
+			if len(fields) >= 2 and fields[1].isdigit():
+				found.append((int(fields[1]), '', fields[0]))
+			continue
+		fields = line.split(None, 2)
+		if len(fields) == 3 and fields[0].isdigit():
+			found.append((int(fields[0]), fields[1], fields[2]))
+	return found
+
+
+def list_processes() -> list[tuple[int, str, str]]:
+	'''The processes that can be attached to: the user's own first, each the newest first
+
+	Read with what the system has (`ps`, `tasklist`), nothing to install. The editor itself and the
+	command that lists them are left out.
+	'''
+	import getpass
+	import os
+	import subprocess
+
+	windows = os.name == 'nt'
+	command = ['tasklist', '/fo', 'csv', '/nh'] if windows else ['ps', '-axo', 'pid=,user=,command=']
+	try:
+		listed = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=10)
+	except (OSError, subprocess.SubprocessError) as error:
+		raise dap.Error(f'Unable to list the processes: {error}')
+	if listed.returncode != 0:
+		raise dap.Error('Unable to list the processes: ' + (listed.stderr.strip() or f'{command[0]} failed'))
+
+	try:
+		me = getpass.getuser()
+	except Exception:
+		me = ''
+	own = os.getpid()
+	found = [process for process in parse_processes(listed.stdout, windows) if process[0] != own and not process[2].startswith('ps -axo')]
+	return sorted(found, key=lambda process: (process[1] != me, -process[0]))
+
+
 class SelectProcess(Input):
+	'''`${command_pick_process}` (and `${select_process}`, `${command:pickProcess}`): the pid of a process picked from a list
+
+	What an attach configuration has as its `pid` or `processId`. An adapter wants a number there,
+	so a value that is this variable and nothing else is filled in as one (`number`).
+	'''
+
+	number = True
+
 	async def resolve(self):
-		try:
-			import psutil
-		except ImportError:
-			raise dap.Error('Unable to select a process, `psutil` is not available')
-
+		picked: list[int] = []
 		items: list[ui.InputListItem] = []
-		selected_proc: Any = None
+		for pid, user, command in list_processes():
+			program = command.split(' ', 1)[0].rsplit('/', 1)[-1] or command
+			items.append(ui.InputListItem(lambda pid=pid: picked.append(pid), f'{program}\t{pid}', details=command[:200], annotation=user))
 
-		def select(proc: Any):
-			nonlocal selected_proc
-			selected_proc = proc
+		if not items:
+			raise dap.Error('There are no processes to attach to')
 
-		for proc in psutil.process_iter(['pid', 'name', 'username']):
-			items.append(ui.InputListItem(lambda proc=proc: select(proc), proc.name() + f'\t{proc.pid}' + f'\t{proc.username()}'))
+		await ui.InputList('Process to attach to')[items]
 
-		await ui.InputList('Select a process to start debugging')[items]
-
-		if selected_proc:
-			return f'{selected_proc["pid"]}'
-
-		raise core.CancelledError()
+		if not picked:
+			# escape is not a process, and an attach without one is not started
+			raise core.CancelledError()
+		return str(picked[0])
 
 
 class EnvironmentValues(InputNamespace):

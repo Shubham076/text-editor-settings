@@ -42,6 +42,8 @@ PROGRESS_FAILED = '✗'
 # scheme gives its scopes, so these lines have a scope of their own (`meta.info.debugger`): a
 # scheme with a rule for it says what they look like, and without one they are plain text.
 INFO_COLOR = 'info'
+# how many of the expressions typed in the console are remembered
+HISTORY_LIMIT = 200
 MARKS = {'error': '✗', 'error-no-open': '✗', 'warn': '⚠', 'success': '✓'}
 MARKED = '✓✗⚠●◆◯◇⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 
@@ -93,7 +95,9 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		self.forced_indent = ''
 
 		self._history_offset = 0
-		self._history = []
+		# one history for every console of the window, kept with the project's data: what was
+		# typed yesterday, or in the console of another configuration, is on the up arrow
+		self._history: list[str] = debugger.console_history
 
 		self._last_output_event: dap.OutputEvent | None = None
 		# the color of a line of stderr that has not ended yet, its next piece is the same line
@@ -674,7 +678,11 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 			self.debugger.watch.add(text.strip())
 			self.write('Watching · its value is above the variables', INFO_COLOR, ensure_new_line=True)
 		self._history_offset = 0
+		# typed again, it moves to the end rather than being there twice
+		if text in self._history:
+			self._history.remove(text)
 		self._history.append(text)
+		del self._history[:-HISTORY_LIMIT]
 
 		# reset the input mode since line 0 is handled differntly in enable_input_mode and we just added a newline
 		self.disable_input_mode()

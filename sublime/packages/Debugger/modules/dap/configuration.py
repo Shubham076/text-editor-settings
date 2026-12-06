@@ -166,7 +166,12 @@ async def async_expand_variables(json: Any, variables: ConfigurationVariables, s
 			namespace = variables.get(key.split(':', 1)[0] + ':') if ':' in key else None
 
 			if value := variables.get(key):
+				number = getattr(value, 'number', False)
 				value = await value.resolve()
+
+				# a value that is the variable and nothing else, of a variable that is a number (a pid)
+				if number and json == match and value.isdigit():
+					return int(value)
 
 				json = json.replace(match, value)
 

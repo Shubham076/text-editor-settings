@@ -72,13 +72,16 @@ class VariableView(ui.div):
 
 		sublime.set_clipboard(value)
 
+	def expression(self) -> str:
+		# what the adapter says evaluates to this variable (`user.address.city`), which its name
+		# alone (`city`) does not below the first level
+		return self.variable.evaluateName or self.variable.name
+
 	def copy_expr(self):
-		expression = self.variable.name
-		sublime.set_clipboard(expression)
+		sublime.set_clipboard(self.expression())
 
 	def add_watch(self):
-		expression = self.variable.name
-		self.debugger.watch.add(expression)
+		self.debugger.watch.add(self.expression())
 
 	@core.run
 	async def on_edit_variable(self, value: str):
@@ -95,6 +98,8 @@ class VariableView(ui.div):
 			self.variable.variablesReference = response.variablesReference
 			self.variable.fetched = None
 			self.dirty()
+			# other rows, the watches and the inline values may show the same thing
+			self.debugger.refresh_values(session)
 		except dap.Error as e:
 			core.exception()
 			core.display(e)

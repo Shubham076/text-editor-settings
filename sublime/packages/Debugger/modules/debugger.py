@@ -159,6 +159,8 @@ class Debugger(core.Dispose, dap.Debugger):
 		# read before it is built, the panels render while the debugger is still being constructed
 		self.session_panels: SessionPanelsRegistry | None = None
 
+		# what was typed in the consoles, the oldest first (`ConsoleOutputPanel._history`)
+		self.console_history: list[str] = []
 		self.console: ConsoleOutputPanel = ConsoleOutputPanel(self)
 		self.console.on_input.add(self._on_console_input)
 		self.console.on_navigate.add(self._on_navigate_to_source)
@@ -797,11 +799,40 @@ class Debugger(core.Dispose, dap.Debugger):
 		return bool(self.session and self.session.is_stoppable)
 
 	def run_to_current_line(self) -> None:
-		if self.run_to_current_line_breakpoint:
-			self.breakpoints.source.remove(self.run_to_current_line_breakpoint)
+		"""Runs until the line of the caret: a breakpoint there that is removed once hit, then resume
 
-		file, line, column = self.project.current_file_line_column()
-		self.run_to_line_breakpoint = self.breakpoints.source.add_breakpoint(file, line, column)
+		A line that already has a breakpoint needs no other, the program stops at it as it is. The
+		one put by an earlier run to a line that was never reached is taken away first, so they do
+		not pile up.
+		"""
+		source = self.breakpoints.source
+		previous = self.run_to_current_line_breakpoint
+		self.run_to_current_line_breakpoint = None
+		if previous and previous in source.breakpoints:
+			source.remove(previous)
+
+		file, line, _ = self.project.current_file_line_column()
+		if not any(breakpoint.enabled for breakpoint in source.get_breakpoints_on_line(file, line)):
+			breakpoint = source.add_breakpoint(file, line)
+			if breakpoint:
+				source.toggle_remove_once_hit(breakpoint)
+				self.run_to_current_line_breakpoint = breakpoint
+
+		if self.session and self.session.is_paused:
+			core.run(self.session.resume())
+
+	def refresh_values(self, session: dap.Session | None = None) -> None:
+		"""What the panes show is read again: the program was changed without being stepped
+
+		An expression typed in the console or a value set on a variable can change anything, and
+		the variables, the watches and the inline values are otherwise only read when the frame
+		changes.
+		"""
+		session = session or self.session
+		if not session or not session.is_paused or not session.selected_frame:
+			return
+		core.run(session.refresh_scopes(session.selected_frame))
+		self.watch.evaluate(session, session.selected_frame)
 
 	def load_data(self):
 		location = self.project.location
@@ -813,6 +844,8 @@ class Debugger(core.Dispose, dap.Debugger):
 		self.project.load_from_json(json.get('project', {}))
 		self.breakpoints.load_from_json(json.get('breakpoints', {}))
 		self.watch.load_json(json.get('watch', []))
+		# filled where it is: the consoles hold this list
+		self.console_history[:] = [text for text in json.get('console_history', []) if isinstance(text, str)]
 
 	def load_panel_height(self) -> float | None:
 		'''The height the panels were last dragged to, read before the first panel is created'''
@@ -833,6 +866,7 @@ class Debugger(core.Dispose, dap.Debugger):
 			'breakpoints': self.breakpoints.into_json(),
 			'watch': self.watch.into_json(),
 			'panel_height': self.panel_height,
+			'console_history': self.console_history,
 		}
 		core.json.save_json_to_package_data(location, json)
 
@@ -842,14 +876,18 @@ class Debugger(core.Dispose, dap.Debugger):
 	@core.run
 	async def _on_console_input(self, command: str) -> None:
 		try:
-			result = await self.current_session.evaluate_expression(command, context='repl')
+			session = self.current_session
+			result = await session.evaluate_expression(command, context='repl')
 			if result.variablesReference or result.result:
-				self.console.write_evaluated(self.current_session, result)
+				self.console.write_evaluated(session, result)
 			else:
 				core.debug('discarded evaluated expression empty result')
 
 		except dap.Error as e:
 			self.console.error(f'{e}')
+			return
+		# `x = 5` is an expression too: what it changed is shown without waiting for a step
+		self.refresh_values(session)
 
 	def _on_session_active(self, session: dap.Session):
 		if not self.session:

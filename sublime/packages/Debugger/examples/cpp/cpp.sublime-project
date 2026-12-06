@@ -44,7 +44,7 @@
 			"name": "C++ (Attach)",
 			"type": "lldb",
 			"request": "attach",
-			"pid": "${command_pick_process}" // sublime text 4 only
+			"pid": "${command_pick_process}" // asks which process, from a list
 		},
 	],
 }

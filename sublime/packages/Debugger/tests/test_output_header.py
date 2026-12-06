@@ -305,6 +305,7 @@ class OutputHeaderTests(unittest.TestCase):
 			'_live_test.modules.lsp_completions': types.SimpleNamespace(),
 		})
 		module = load_module('_live_test.modules.output_panel_console', ROOT / 'modules/output_panel_console.py', dependencies)
+		self.backend.console_history = []
 		with patch.object(module.ConsoleOutputPanel, 'clear'):
 			return module.ConsoleOutputPanel(self.backend, session=session)
 
