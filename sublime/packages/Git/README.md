@@ -28,6 +28,12 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
 - **Inline blame**: after the caret's line of a file, who changed it last,
   when, and the commit's subject (`"inline_blame": false` in
   Git.sublime-settings turns it off).
+  It is in the font and the style of the file, in its text color, faded.
+  A color scheme gives it a color and a style (`font_style`) with a rule
+  for the scope `markup.inline-note.git.blame`, or `markup.inline-note`
+  for every note beside the code (the Debugger's inline values too);
+  `"inline_note.font_face"` and `"inline_note.font_size"` in the
+  preferences give it a font.
 - Right-click > **Git > Show History for Selection** / **Show History for
   File** (also in the command palette): a History tab with the commits that
   changed the selected lines (or the file), newest first, and under them

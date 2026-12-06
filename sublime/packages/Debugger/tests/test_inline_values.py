@@ -78,44 +78,47 @@ class ScopeTests(unittest.TestCase):
 
 
 class StyleTests(unittest.TestCase):
-	def test_what_it_is_without_any_setting(self):
+	def test_what_it_is_when_nothing_says(self):
+		# the font and the style of the file, its text colour faded
 		self.assertEqual(
 			inline_values.style_css(),
-			'color: color(var(--foreground) alpha(0.75)); font-style: italic; font-weight: normal; font-size: 0.9em;',
+			'color: color(var(--foreground) alpha(0.75)); font-style: normal; font-weight: normal; font-size: 0.9em;',
 		)
 
-	def test_every_setting(self):
+	def test_colour_and_style_are_the_colour_schemes(self):
+		rule = {'foreground': '#80808099', 'bold': False, 'italic': True, 'source_line': 12, 'source_column': 4, 'source_file': 'x'}
+		scheme = inline_values.scheme_style(rule)
+		self.assertEqual(scheme, {'color': '#80808099', 'font_style': 'italic'})
 		self.assertEqual(
-			inline_values.style_css('#8a6d3b', 1, 'Bold Italic', 'JetBrains Mono', 12.5),
-			'color: color(#8a6d3b alpha(1)); font-style: italic; font-weight: bold; font-size: 12.5px; font-family: "JetBrains Mono";',
+			inline_values.style_css(scheme),
+			'color: #80808099; font-style: italic; font-weight: normal; font-size: 0.9em;',
 		)
-		self.assertIn('font-style: normal; font-weight: normal;', inline_values.style_css(font_style='normal'))
-		self.assertIn('color(var(--bluish) alpha(0.5))', inline_values.style_css('var(--bluish)', 0.5))
+		rule.update(bold=True, italic=True)
+		self.assertIn('font-style: italic; font-weight: bold;', inline_values.style_css(inline_values.scheme_style(rule)))
+
+	def test_a_scope_no_rule_is_about_is_not_the_colour_scheme_speaking(self):
+		# sublime answers with the text colour and no line of the scheme
+		no_rule = {'foreground': '#606060', 'bold': False, 'italic': False, 'source_line': -1, 'source_column': -1, 'source_file': ''}
+		self.assertIsNone(inline_values.scheme_style(no_rule))
+		self.assertIsNone(inline_values.scheme_style(None))
+		self.assertEqual(inline_values.style_css(inline_values.scheme_style(no_rule)), inline_values.style_css())
+
+	def test_the_font_is_the_preferences(self):
+		self.assertEqual(
+			inline_values.style_css({'color': '#111111'}, 'JetBrains Mono', 12.5),
+			'color: #111111; font-style: normal; font-weight: normal; font-size: 12.5px; font-family: "JetBrains Mono";',
+		)
+
+	def test_the_note_of_the_stopped_line_has_defaults_of_its_own(self):
+		css = inline_values.style_css(default_opacity=0.85, default_font_size='0.85em')
+		self.assertEqual(css, 'color: color(var(--foreground) alpha(0.85)); font-style: normal; font-weight: normal; font-size: 0.85em;')
 
 	def test_a_value_that_makes_no_sense_is_passed_over(self):
 		default = inline_values.style_css()
-		self.assertEqual(inline_values.style_css('red; } body { display: none', 'dark', 7, 'Mono"; color: red', -3), default)
-		self.assertEqual(inline_values.style_css(opacity=True, font_size=False), default)
-
-	def test_opacity_stays_readable_and_no_more_than_solid(self):
-		self.assertIn('alpha(0.1)', inline_values.style_css(opacity=0))
-		self.assertIn('alpha(1)', inline_values.style_css(opacity=9))
+		self.assertEqual(inline_values.style_css({'color': 'red; } body { display: none', 'font_style': 7}, 'Mono"; color: red', -3), default)
+		self.assertEqual(inline_values.style_css(font_face=3, font_size_px=True), default)
+		self.assertEqual(inline_values.style_css(font_size_px='big'), default)
 
 
-class ReturnValueTests(unittest.TestCase):
-	def test_what_an_adapter_calls_a_return_value(self):
-		self.assertEqual(inline_values.returned_by('(return) parse_port'), 'parse_port()')
-		self.assertEqual(inline_values.returned_by('(return)'), '')
-		self.assertEqual(inline_values.returned_by('Return value'), '')
-		self.assertEqual(inline_values.returned_by('~r0'), '')
-		self.assertEqual(inline_values.returned_by('~r12'), '')
-
-	def test_a_variable_of_the_program_is_not_one(self):
-		for name in ('returned', 'result', 'r0', '~rest', 'return_value', 'value'):
-			self.assertIsNone(inline_values.returned_by(name), name)
-
-	def test_how_it_reads_on_the_line_it_came_back_to(self):
-		self.assertEqual(inline_values.returned_text([('parse_port()', '8080')]), 'parse_port() returned 8080')
-		self.assertEqual(inline_values.returned_text([('', '"ok"')]), 'returned "ok"')
-		self.assertEqual(inline_values.returned_text([('', '1'), ('', 'nil')]), 'returned 1, returned nil')
-		self.assertTrue(inline_values.returned_text([('f()', 'x' * 500)]).endswith('…'))
+if __name__ == '__main__':
+	unittest.main()

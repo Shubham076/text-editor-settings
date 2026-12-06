@@ -27,47 +27,93 @@ MAX_LINES = 300
 SKIPPED_SCOPES = ('global', 'globals', 'register', 'registers', 'static', 'statics', 'module', 'script', 'builtins')
 
 DEFAULT_OPACITY = 0.75
-DEFAULT_FONT_STYLE = 'italic'
+DEFAULT_FONT_SIZE = '0.9em'
 
-# what a colour or a font name is made of. Anything else in a setting would end the declaration
-# it is written into and start another
+# The scopes a colour scheme styles the notes written beside the code with. A rule for `NOTE_SCOPE`
+# is every note at once, one for a scope under it is that note alone:
+#
+#	{"scope": "markup.inline-note", "foreground": "#808080"},
+#	{"scope": "markup.inline-note.debugger.value", "foreground": "#8a6d3b", "font_style": "italic"},
+NOTE_SCOPE = 'markup.inline-note'
+VALUE_SCOPE = 'markup.inline-note.debugger.value'
+STOPPED_SCOPE = 'markup.inline-note.debugger.stopped'
+
+# the preferences of sublime every package that writes such notes reads for their font (the Git
+# package's inline blame does too). Their colour and style are the colour scheme's alone
+FONT_FACE_PREFERENCE = 'inline_note.font_face'
+FONT_SIZE_PREFERENCE = 'inline_note.font_size'
+
+# what a colour or a font name is made of. Anything else would end the declaration it is written
+# into and start another
 _COLOR = re.compile(r'^[A-Za-z0-9#(),.%\s-]+$')
 _FONT_FACE = re.compile(r'^[A-Za-z0-9 _.-]+$')
 
 
-def style_css(
-	color: object = None,
-	opacity: object = None,
-	font_style: object = None,
-	font_face: object = None,
-	font_size: object = None,
-) -> str:
-	'''The declarations inline values are drawn with, from the `inline_values_*` settings
+def font_size(value: object) -> float | None:
+	'''A font size of the preferences, or None for one that is not a size'''
+	if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+		return float(value)
+	return None
 
-	Every one of them is optional and a value that makes no sense is passed over for what it would
-	have been without it: a typo in a setting should not take the values off the screen.
+
+def scheme_style(style: object) -> dict | None:
+	'''What the colour scheme says about a note, from `view.style_for_scope` of its scope, or None
+
+	Sublime answers for a scope no rule is about as well, with the colour of the text. What tells
+	them apart is the line of the scheme the colour was read from, which only a rule has.
 	'''
-	if not isinstance(opacity, (int, float)) or isinstance(opacity, bool):
-		opacity = DEFAULT_OPACITY
-	opacity = min(1.0, max(0.1, float(opacity)))
+	if not isinstance(style, dict):
+		return None
+	themed: dict = {}
+	source_line = style.get('source_line')
+	color = style.get('foreground')
+	if isinstance(source_line, int) and not isinstance(source_line, bool) and source_line >= 0:
+		if isinstance(color, str) and _COLOR.match(color.strip()):
+			themed['color'] = color.strip()
+	words = [word for word in ('bold', 'italic') if style.get(word) is True]
+	if words:
+		themed['font_style'] = ' '.join(words)
+	return themed or None
 
+
+def style_css(
+	scheme: dict | None = None,
+	font_face: object = None,
+	font_size_px: object = None,
+	default_opacity: float = DEFAULT_OPACITY,
+	default_font_size: str = DEFAULT_FONT_SIZE,
+) -> str:
+	'''The declarations a note beside the code is drawn with
+
+	Its colour and its style (bold, italic) are the colour scheme's (`scheme`, see `scheme_style`),
+	its font the `inline_note.font_face` and `inline_note.font_size` of the preferences. What none
+	of them says is the file's: its font, its style, and its text colour, faded so that a note is
+	not read as code.
+
+	A value that makes no sense is passed over for what it would have been without it: a typo in a
+	preference should not take the notes off the screen.
+	'''
+	scheme = scheme or {}
+
+	color = scheme.get('color')
 	if isinstance(color, str) and _COLOR.match(color.strip()):
-		base = color.strip()
+		# the colour of a scheme is drawn as the scheme has it
+		color_css = color.strip()
 	else:
-		base = 'var(--foreground)'
+		color_css = f'color(var(--foreground) alpha({min(1.0, max(0.1, default_opacity)):g}))'
 
-	words = str(font_style if isinstance(font_style, str) else DEFAULT_FONT_STYLE).lower().split()
+	style = scheme.get('font_style')
+	words = style.lower().split() if isinstance(style, str) else []
 	declarations = [
-		f'color: color({base} alpha({opacity:g}))',
+		f'color: {color_css}',
 		f'font-style: {"italic" if "italic" in words else "normal"}',
 		f'font-weight: {"bold" if "bold" in words else "normal"}',
 	]
 
-	if isinstance(font_size, (int, float)) and not isinstance(font_size, bool) and font_size > 0:
-		declarations.append(f'font-size: {font_size:g}px')
-	else:
-		declarations.append('font-size: 0.9em')
+	size = font_size(font_size_px)
+	declarations.append(f'font-size: {size:g}px' if size is not None else f'font-size: {default_font_size}')
 
+	# last: a quoted face drops the declarations after it
 	if isinstance(font_face, str) and _FONT_FACE.match(font_face.strip()):
 		declarations.append(f'font-family: "{font_face.strip()}"')
 

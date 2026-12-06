@@ -74,22 +74,6 @@
 		// While stopped, writes the values of the variables of the selected frame at the end of the lines
 		// that mention them, from the top of the function down to the line that is stopped on.
 		"enabled": true,
-
-		// Colour of the inline values, as css: "#8a6d3b", "rgb(120, 90, 200)", "var(--bluish)". Defaults
-		// to the text colour of the colour scheme.
-		"color": null,
-
-		// How strongly the inline values are drawn, from 0.1 (barely there) to 1 (as solid as the code).
-		"opacity": 0.75,
-
-		// Style of the inline values: "italic", "normal", "bold" or "bold italic".
-		"font_style": "italic",
-
-		// Font family of the inline values. Defaults to the font of the file they are drawn in.
-		"font_face": null,
-
-		// Font size of the inline values. Defaults to 90% of the font size of the file they are drawn in.
-		"font_size": null,
 	},
 
 	// What the debugger draws in your files.

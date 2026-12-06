@@ -7,7 +7,6 @@ from .. import ui
 from .. import dap
 from .. import inline_values
 from ..variable_format import value_summary
-from ..settings import Settings
 
 if TYPE_CHECKING:
 	from .selected_line import SelectedLine
@@ -20,8 +19,8 @@ HTML = """
 	<body id="debugger-inline-values">
 		<style>
 			div.values {{
-				/* beside the code and not part of it: faded, slanted and a little smaller, unless
-				   the `inline_values_*` settings say otherwise */
+				/* beside the code and not part of it: faded and a little smaller, in the font of the
+				   file, unless the colour scheme or the preferences say otherwise (`style`) */
 				{}
 				padding-left: 2rem;
 			}}
@@ -31,15 +30,29 @@ HTML = """
 """
 
 
-def style() -> str:
-	'''The css of an inline value, as the settings have it now'''
+def note_css(view: sublime.View, scope: str, **defaults) -> str:
+	'''The css of a note beside the code of `view`: `scope` is what the colour scheme styles it by'''
+	settings = view.settings()
 	return inline_values.style_css(
-		Settings.inline_values_color,
-		Settings.inline_values_opacity,
-		Settings.inline_values_font_style,
-		Settings.inline_values_font_face,
-		Settings.inline_values_font_size,
+		inline_values.scheme_style(view.style_for_scope(scope)),
+		settings.get(inline_values.FONT_FACE_PREFERENCE),
+		settings.get(inline_values.FONT_SIZE_PREFERENCE),
+		**defaults,
 	)
+
+
+def style(view: sublime.View) -> str:
+	'''The css of an inline value'''
+	return note_css(view, inline_values.VALUE_SCOPE)
+
+
+def stopped_style(view: sublime.View) -> str:
+	'''The css of the note at the end of the stopped line that says why it stopped
+
+	It sits on the highlight of the stopped line, where the text colour is the one that reads in a
+	light scheme and a dark one, so it is barely faded unless the scheme has a colour for it.
+	'''
+	return note_css(view, inline_values.STOPPED_SCOPE, default_opacity=0.85, default_font_size='0.85em')
 
 
 async def frame_values(scopes: list[dap.Variable]) -> tuple[dict[str, str], list[tuple[str, str]]]:
@@ -104,13 +117,13 @@ class InlineValues:
 
 		lines = ((line, view.substr(line_region(line))) for line in range(first, stopped + 1))
 
-		css = style()
+		css = style(view)
 
 		# a font size set larger than the text of the file takes more of the stopped line than the
 		# width of its characters says
-		size = Settings.inline_values_font_size
+		size = inline_values.font_size(view.settings().get(inline_values.FONT_SIZE_PREFERENCE))
 		view_size = view.settings().get('font_size')
-		scale = size / view_size if isinstance(size, (int, float)) and isinstance(view_size, (int, float)) and view_size > 0 else 1.0
+		scale = size / view_size if size and isinstance(view_size, (int, float)) and view_size > 0 else 1.0
 
 		by_line = inline_values.values_by_line(lines, values, is_code)
 

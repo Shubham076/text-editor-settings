@@ -868,5 +868,15 @@
         "name": "jinja2 variable",
         "scope": "source.jinja2 variable.other.jinja2",
         "foreground": "#ff9b5e"
+    },
+    {
+        "name": "Notes beside the code: inline values, inline blame",
+        "scope": "markup.inline-note",
+        "foreground": "#696d77"
+    },
+    {
+        "name": "Why the debugger stopped, at the end of the stopped line",
+        "scope": "markup.inline-note.debugger.stopped",
+        "foreground": "#eaf2f1"
     }]
 }

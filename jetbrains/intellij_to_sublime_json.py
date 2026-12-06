@@ -485,6 +485,22 @@ class IntelliJToSublimeJSONConverter:
         if 'LINE_NUMBERS_COLOR' in colors:
             variables['gutter_foreground_color'] = colors['LINE_NUMBERS_COLOR']
 
+        # The notes packages write beside the code (the Debugger's inline
+        # values and its "Stopped: breakpoint", the Git package's inline
+        # blame).  IntelliJ's own color for such text when the theme has one,
+        # else the color of its comments.
+        inline_note = {}
+        for attr_name in ('DEBUGGER_INLINED_VALUES', 'INLAY_TEXT_WITHOUT_BACKGROUND', 'INLINE_PARAMETER_HINT'):
+            inline_note = attributes.get(attr_name, {})
+            if inline_note.get('FOREGROUND'):
+                break
+        variables['inline_note_color'] = (inline_note.get('FOREGROUND') or variables.get('comment_color')
+                                          or variables.get('textcolor', '#808080'))
+        # FONT_TYPE: 1 bold, 2 italic, 3 both.  Without one a note is in the
+        # style of the file.
+        inline_note_font_style = {'1': 'bold', '2': 'italic', '3': 'bold italic'}.get(
+            inline_note.get('FONT_TYPE') if inline_note.get('FOREGROUND') else None)
+
         # Set variables after we've added all of them
         theme['variables'] = variables
 
@@ -778,12 +794,36 @@ class IntelliJToSublimeJSONConverter:
             }
         ]
 
+        # One rule for every note, and under it one for a note alone:
+        # markup.inline-note.debugger.value, .debugger.stopped, .git.blame.
+        # A package reads the color and the font_style of its scope; the
+        # font is "inline_note.font_face" / "inline_note.font_size" in the
+        # preferences.
+        inline_note_rule = {
+            "name": "Notes beside the code: inline values, inline blame",
+            "scope": "markup.inline-note",
+            "foreground": "var(inline_note_color)"
+        }
+        if inline_note_font_style:
+            inline_note_rule["font_style"] = inline_note_font_style
+        inline_note_rules = [
+            inline_note_rule,
+            # on the highlight of the stopped line, where the text color is
+            # the one that reads
+            {
+                "name": "Why the debugger stopped, at the end of the stopped line",
+                "scope": "markup.inline-note.debugger.stopped",
+                "foreground": "var(textcolor)"
+            }
+        ]
+
         # Add region rules to the main rules list
         rules.extend(region_rules)
         rules.extend(debugger_rules)
         rules.extend(git_diff_rules)
         rules.extend(lsp_markup_colors)
         rules.extend(side_by_side_compare_colors)
+        rules.extend(inline_note_rules)
         theme['rules'] = rules
         return theme
 

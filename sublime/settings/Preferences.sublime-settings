@@ -1,6 +1,12 @@
 {
 	"font_face": "UbuntuSansMono-Medium",
 	"font_size": 16.5,
+	// The notes packages write beside the code: the Debugger's inline values and
+	// "Stopped: breakpoint", the Git package's inline blame.  Their font, when it
+	// is not the editor's; their color and style are the color scheme's rule for
+	// the scope "markup.inline-note".
+	// "inline_note.font_face": "UbuntuSansMono-Medium",
+	// "inline_note.font_size": 15,
 	"font_options":[""],
 	"ignored_packages":
 	[

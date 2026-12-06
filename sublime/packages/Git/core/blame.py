@@ -3,13 +3,14 @@ In a file of a repository:
 
 - the inline blame: after the caret's line, who changed it last, when, and
   the commit's subject, muted ("inline_blame" in Git.sublime-settings turns
-  it off);
+  it off; its color, style and font are note_css's);
 - the right-click menu's Git > Show History for Selection and Show History
   for File (Context.sublime-menu): a tab with the commits that changed those
   lines, or the file, and what each changed (diff.open_file_history).
 """
 from __future__ import annotations
 import os
+import re
 import time
 from html import escape
 from typing import Dict, Optional, Tuple
@@ -29,6 +30,15 @@ KEY = "git_inline_blame"
 DELAY = 250                 # ms the caret rests on a line before git is asked
 ZERO = "0" * 40             # the hash git blames a line not committed yet on
 MAX_CHARS = 110
+# The scope a color scheme styles the blame with; a rule for
+# "markup.inline-note" is every note beside the code at once (the Debugger's
+# inline values are "markup.inline-note.debugger.value").
+SCOPE = "markup.inline-note.git.blame"
+OPACITY = 0.45              # of the text color, when nothing gives a color
+# What a color or a font name is made of: anything else would end the
+# declaration it is written into and start another.
+COLOR = re.compile(r"^[A-Za-z0-9#(),.%\s-]+$")
+FACE = re.compile(r"^[A-Za-z0-9 _.-]+$")
 
 roots: Dict[str, Optional[str]] = {}        # a folder: its repository
 phantoms: Dict[int, sublime.PhantomSet] = {}
@@ -38,6 +48,36 @@ tokens: Dict[int, int] = {}
 
 def enabled() -> bool:
     return bool(sublime.load_settings("Git.sublime-settings").get("inline_blame", True))
+
+
+def note_css(scheme: Optional[dict], face: object = None, size: object = None) -> str:
+    """The declarations the blame is drawn with.  Its color and its style
+    (bold, italic) are the color scheme's rule for the blame's scope
+    (`scheme`: view.style_for_scope), its font the preferences'
+    "inline_note.font_face" and "inline_note.font_size".  What none of them
+    says is the file's: its font, its style, and its text color, faded."""
+    scheme = scheme if isinstance(scheme, dict) else {}
+    color = scheme.get("foreground")
+    line = scheme.get("source_line")
+    # Sublime answers for a scope no rule is about too, with the text color:
+    # only a rule's color has a line of the scheme it was read from.
+    ruled = isinstance(line, int) and not isinstance(line, bool) and line >= 0
+    if not (ruled and isinstance(color, str) and COLOR.match(color.strip())):
+        color = "color(var(--foreground) alpha({:g}))".format(OPACITY)
+    out = ["color: {}".format(color.strip()),
+           "font-style: {}".format("italic" if scheme.get("italic") is True else "normal"),
+           "font-weight: {}".format("bold" if scheme.get("bold") is True else "normal")]
+    if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0:
+        out.append("font-size: {:g}px".format(size))
+    # font-family last: a quoted face drops the declarations after it.
+    if isinstance(face, str) and FACE.match(face.strip()):
+        out.append("font-family: '{}'".format(face.strip()))
+    return "; ".join(out) + ";"
+
+
+def note_style(view: sublime.View) -> str:
+    prefs = view.settings()
+    return note_css(view.style_for_scope(SCOPE), prefs.get("inline_note.font_face"), prefs.get("inline_note.font_size"))
 
 
 def repo_of(path: str) -> Optional[str]:
@@ -113,8 +153,8 @@ def update(view: sublime.View) -> None:
         if ps is None:
             ps = phantoms[view.id()] = sublime.PhantomSet(view, KEY)
         html = ('<body id="git-inline-blame" style="margin: 0; padding: 0;">'
-                '<span style="color: color(var(--foreground) alpha(0.45)); font-style: italic;">'
-                '&nbsp;&nbsp;&nbsp;&nbsp;{}</span></body>').format(escape(text).replace(" ", "&nbsp;"))
+                '<span style="{}">&nbsp;&nbsp;&nbsp;&nbsp;{}</span></body>').format(
+                    note_style(view), escape(text).replace(" ", "&nbsp;"))
         ps.update([sublime.Phantom(sublime.Region(view.line(view.text_point(row, 0)).end()), html,
                                    sublime.LAYOUT_INLINE)])
         shown[view.id()] = state

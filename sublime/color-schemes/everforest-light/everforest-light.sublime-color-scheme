@@ -28,6 +28,7 @@
         "variable_color": "#5c6a72",
         "keyword_color": "#bd8869",
         "comment_color": "#939f91",
+        "inline_note_color": "#939f91",
         "annotation_color": "#af749a",
         "operator_color": "#5c6a72",
         "string_color": "#668e71",
@@ -318,6 +319,16 @@
             "scope": "diff.inserted.char.sbs-compare",
             "foreground": "var(textcolor)",
             "background": "var(modified)"
+        },
+        {
+            "name": "Notes beside the code: inline values, inline blame",
+            "scope": "markup.inline-note",
+            "foreground": "var(inline_note_color)"
+        },
+        {
+            "name": "Why the debugger stopped, at the end of the stopped line",
+            "scope": "markup.inline-note.debugger.stopped",
+            "foreground": "var(textcolor)"
         }
-
+    ]
 }
