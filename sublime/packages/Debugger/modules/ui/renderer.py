@@ -72,8 +72,8 @@ class Renderer:
 			inner = self.link(content, callback, title, 'icon-button ' + css)
 		return self.slot(inner, width, 'center')
 
-	def tool(self, name, title, callback, enabled=True, primary=False, css=''):
-		tone = 'disabled' if not enabled else 'primary' if primary else 'danger' if css == 'stop' else 'default'
+	def tool(self, name, title, callback, enabled=True, primary=False, css='', tone=None):
+		tone = 'disabled' if not enabled else 'primary' if primary else 'danger' if css == 'stop' else tone or 'default'
 		content = self.icon(name, tone)
 		style = 'tool' + (' primary' if primary else '') + (' ' + css if css else '')
 		if not enabled:

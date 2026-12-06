@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import sublime
 
 from .. import configurations, core, dap
+from ..settings import Settings
 from ..views.session_scope import root_of
 from .configuration_picker import ConfigurationPicker
 from .output_tabs import console_panels, terminal_panels
@@ -59,7 +60,7 @@ class Toolbar:
 		environment, environment_width = self.environment_control()
 		name = ui.backend.project.name or 'Select configuration'
 		return ui.toolbar_layout(name, status, self.picker.show, controls, gear, split=ui.body,
-			extra=environment + breakpoints, extra_width=environment_width + breakpoints_width, tools=6 + round(start_width / TOOL))
+			extra=environment + self.inline_values_tool() + breakpoints, extra_width=environment_width + TOOL + breakpoints_width, tools=6 + round(start_width / TOOL))
 
 	# -- the fixed strip -------------------------------------------------------------------
 
@@ -87,9 +88,10 @@ class Toolbar:
 		# the environment at the far end with the tools: it is about every start, not one configuration
 		tail, environment_width = self.environment_control()
 		tail += self.tasks_tool()
+		tail += self.inline_values_tool()
 		tail += ui.tool('breakpoints', 'Show breakpoints', partial(self.select_tab, 'breakpoints'), primary=ui.state.tab == 'breakpoints')
 		tail += ui.tool('settings', 'Debugger settings', self.settings)
-		tail_width = 3 * TOOL + 0.6 + environment_width
+		tail_width = 4 * TOOL + 0.6 + environment_width
 		width = ui.total - 2 * PAD
 		cell = 'toolbar joined strip'
 		style = 'style="width:{}px;"'.format(ui.px(width))
@@ -408,6 +410,22 @@ class Toolbar:
 	@staticmethod
 	def chip_label(name, length):
 		return name if len(name) <= length else name[:max(1, length - 1)] + '…'
+
+	def inline_values_tool(self):
+		"""Turns the values written at the end of the lines of a file on and off: the `inline_values` setting, one click away
+
+		It is the setting itself that is changed, and saved, so the bar and the settings file never
+		say different things; the values of a stopped session come and go at once, as they do when
+		the file is edited.
+		"""
+		shown = bool(Settings.inline_values)
+
+		def toggle():
+			Settings.inline_values = not shown
+
+		if shown:
+			return self.ui.tool('inline-values', 'Inline values: shown · click to hide', toggle)
+		return self.ui.tool('inline-values-off', 'Inline values: hidden · click to show', toggle, tone='faint')
 
 	def breakpoints_control(self):
 		"""The global Breakpoints view belongs beside the global settings control, not session tabs."""

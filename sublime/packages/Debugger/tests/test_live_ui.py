@@ -174,7 +174,7 @@ class LiveTests(unittest.TestCase):
 		self.dap = types.SimpleNamespace(ConfigurationCompound=type('Compound', (), {}), SourceBreakpoint=type('SourceBreakpoint', (), {}), Error=Exception,
 			**{name: type(name, (), {}) for name in ('ExceptionBreakpointsFilter', 'FunctionBreakpoint', 'DataBreakpoint')},
 			Variable=types.SimpleNamespace(from_evaluate=lambda session, name, response: types.SimpleNamespace(session=session, name=name, value=response.result)))
-		self.settings = types.SimpleNamespace(font_size=None, font_face=None, line_padding=0, session_panels=True)
+		self.settings = types.SimpleNamespace(font_size=None, font_face=None, line_padding=0, session_panels=True, inline_values=True)
 		self.console_class = type('ConsoleOutputPanel', (), {})
 		self.terminal_class = type('TerminusOutputPanel', (), {})
 		self.loaded = {

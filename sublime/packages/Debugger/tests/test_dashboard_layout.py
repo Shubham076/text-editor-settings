@@ -255,6 +255,33 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertIsNone(ui.breakpoints.selected)
 		self.assertIn('Select a breakpoint', right)
 
+	def test_the_bar_turns_inline_values_on_and_off(self):
+		icons = self.loaded['_live_test.modules.ui.icons']
+		ui = self.make_ui(body=True)
+		ui.render()
+		bar = ui.phantoms.update.call_args.args[0][1][1]
+		# shown: the filled icon, before the way to the breakpoints
+		self.assertIn('title="Inline values: shown · click to hide"', bar)
+		self.assertLess(bar.index('title="Inline values'), bar.index('title="Show breakpoints"'))
+		size = ui.px(icons.ICON_SIZES['inline-values']) * 2
+		self.assertIn(icons.icon_data_uri('inline-values', ui.tint('default'), size, 1.0, 0.0), bar)
+		# a click changes the setting itself, which is what hides them
+		self.click(ui, bar, 'Inline values: shown · click to hide')
+		self.assertIs(self.settings.inline_values, False)
+		ui.render()
+		bar = ui.phantoms.update.call_args.args[0][1][1]
+		self.assertIn('title="Inline values: hidden · click to show"', bar)
+		self.assertIn(icons.icon_data_uri('inline-values-off', ui.tint('faint'), size, 1.0, 0.0), bar)
+		self.click(ui, bar, 'Inline values: hidden · click to show')
+		self.assertIs(self.settings.inline_values, True)
+		# the fixed strip has it too, between the tasks and the breakpoints
+		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
+		ui = self.make_ui(body=True, header_view=self.make_strip(), layout='debugger')
+		ui.render()
+		strip = ui.phantoms.update.call_args.args[0][0][1]
+		self.assertLess(strip.index('title="Run a task"'), strip.index('title="Inline values: shown'))
+		self.assertLess(strip.index('title="Inline values: shown'), strip.index('title="Show breakpoints"'))
+
 	def test_breakpoints_control_is_global_and_marks_the_bottom_control_active(self):
 		ui = self.make_ui(body=True, layout='breakpoints')
 		ui.render()

@@ -12,7 +12,7 @@ import zlib
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
 	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
-	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2,
+	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
 # The buttons of the bar are drawn larger inside their box, about the centre: the shapes keep a
@@ -85,6 +85,10 @@ ICONS = {
 	),
 	# the tasks of the project: a list with its items ticked off
 	'tasks': (('path', 'M3.5 5.5l1.5 1.5l2.5 -2.5 M3.5 11.5l1.5 1.5l2.5 -2.5 M3.5 17.5l1.5 1.5l2.5 -2.5 M11 6h9 M11 12h9 M11 18h9'),),
+	# inline values, the toggle of the bar: lines of code with a value written after them. Filled in
+	# while they are shown, an empty outline while they are not
+	'inline-values': (('line', (3, 8), (8, 8)), ('line', (3, 16), (6.5, 16)), ('srect', 12.5, 7, 20.5, 17, 2.5)),
+	'inline-values-off': (('line', (3, 8), (8, 8)), ('line', (3, 16), (6.5, 16)), ('rrect', 12, 6.5, 21, 17.5, 3)),
 	'back': (('line', (19, 12), (5, 12)), ('poly', ((12, 19), (5, 12), (12, 5)), False)),  # arrow left: back to the debugger view
 	# the brand mark, and the debug button: a head on a rounded body with a seam, three legs a side
 	'bug': (('path', 'M9 9v-1a3 3 0 0 1 6 0v1 M8 9h8a6 6 0 0 1 1 3v3a5 5 0 0 1 -10 0v-3a6 6 0 0 1 1 -3 M3 13h4 M17 13h4 M12 20v-6'
