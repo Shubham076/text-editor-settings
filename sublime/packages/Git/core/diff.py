@@ -14,6 +14,7 @@ scopes of a copy of the user's color scheme (scheme.py).
     git_tab_changes {"staged": false, "path": null}
 """
 from __future__ import annotations
+import difflib
 import os
 import re
 from html import escape
@@ -35,10 +36,11 @@ __all__ = (
 )
 
 SETTING = "git_tab.changes"
+ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
 PILL_ICON = 13.0     # in the box on a changed line: no taller than the text
-# The numbers beside a line are tinted as the line is (scheme.py's TINTS).
+# The numbers beside a line are tinted as the line is (scheme.diff_colors).
 ADDED_GUTTER = ADDED_LINE = "added"
 DELETED_GUTTER = DELETED_LINE = "deleted"
 
@@ -169,6 +171,56 @@ def pairs(lines: List[Tuple[str, str]]):
     return out
 
 
+TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]")
+
+
+def word_spans(old: str, new: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+    """What changed inside a line that replaced another: the (start, end)
+    spans of `old` that went and of `new` that came, by words.  Nothing for
+    two lines with too little in common: the line's own tint says it all."""
+    if old == new or not old.strip() or not new.strip():
+        return [], []
+    a, b = TOKEN_RE.findall(old), TOKEN_RE.findall(new)
+    if len(a) > 400 or len(b) > 400:
+        return [], []
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    blocks = sm.get_opcodes()
+    same = sum(len("".join(a[i1:i2]).strip()) for op, i1, i2, _, _ in blocks if op == "equal")
+    if same < min(len(old.strip()), len(new.strip())) * 0.25:
+        return [], []
+    a_at, b_at = [0], [0]
+    for t in a:
+        a_at.append(a_at[-1] + len(t))
+    for t in b:
+        b_at.append(b_at[-1] + len(t))
+
+    def spans(text: str, at: List[int], which: int) -> List[Tuple[int, int]]:
+        out: List[Tuple[int, int]] = []
+        for op in blocks:
+            if op[0] == "equal":
+                continue
+            start, end = at[op[1 + which]], at[op[2 + which]]
+            # Not the blanks around what changed.
+            while start < end and text[start].isspace():
+                start += 1
+            while end > start and text[end - 1].isspace():
+                end -= 1
+            if start == end:
+                continue
+            # Two changes with only blanks between them: one span.
+            if out and not text[out[-1][1]:start].strip():
+                out[-1] = (out[-1][0], end)
+            else:
+                out.append((start, end))
+        return out
+    return spans(old, a_at, 0), spans(new, b_at, 2)
+
+
+def show(text: str) -> str:
+    """A diff line's text as the tab shows it."""
+    return text.rstrip("\r").expandtabs(4)
+
+
 def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[str] = None,
                  staged: bool = False, commit: Optional[str] = None, label: Optional[str] = None) -> None:
     """`label` names a commit that is not one of the history's (a stash: stash@{0})."""
@@ -246,9 +298,20 @@ class git_tab_changes_replace(TextCommand):
         self.view.sel().add(0)
 
 
+def unzoom(window: sublime.Window) -> None:
+    """The layout as it was before a Changes tab took the whole editor."""
+    saved = window.settings().get(ZOOM)
+    window.settings().erase(ZOOM)
+    if saved and len(saved.get("cells", ())) == window.num_groups():
+        window.set_layout(saved)
+
+
 class GitTabChangesListener(EventListener):
     def on_close(self, view: sublime.View) -> None:
         c = controllers.pop(view.id(), None)
+        if c and c.window.settings().get(ZOOM):
+            # The tab that had the whole editor is closed: the layout comes back.
+            sublime.set_timeout(lambda: unzoom(c.window), 10)
         if c and c.left and c.left.is_valid():
             c.left.close()
         owner = lefts.pop(view.id(), None)
@@ -299,6 +362,7 @@ class Changes:
         self.syncing = False
         self.last_y = (-1.0, -1.0)
         self.rescheming = False
+        self.word_keys: Dict[int, set] = {}     # a view's id: its word regions' keys
 
     @property
     def read_only(self) -> bool:
@@ -462,6 +526,9 @@ class Changes:
         (or a (color, strength) pair)."""
         col = self.col()
         bg = drawn.hex_rgb(col.bg)
+        if name in (ADDED_LINE, DELETED_LINE):
+            from .scheme import diff_colors
+            return diff_colors(self.view)[name][0]
         if isinstance(name, str):
             from .scheme import TINTS
             base, alpha = TINTS[name]
@@ -544,6 +611,7 @@ class Changes:
         added_lines: List[int] = []
         deleted_lines: List[int] = []
         pills: List[tuple] = []         # (line, icons, tag): annotations at the line's right edge
+        words: Dict[str, List[tuple]] = {"+": [], "-": []}    # (line, start, end): what changed in it
         for fi, f in enumerate(files):
             blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
             if not f.hunks:
@@ -555,10 +623,28 @@ class Changes:
                 icons = self._hunk_icons(f, h)
                 changed: List[tuple] = []       # (line, length, tag): where the icons may go
                 context: List[tuple] = []       # ...and failing those
+                # A deleted line and the added one that took its place: the
+                # words that differ are tinted deeper.  The n-th deleted line
+                # of a run is `went[n]`, to meet the n-th added one.
+                went: List[Tuple[int, str]] = []
+                came = 0
                 for tag, text in h.lines:
                     if tag == "\\":
                         continue
-                    text = tag + text.rstrip("\r").expandtabs(4)
+                    text = tag + show(text)
+                    if tag == "-":
+                        if came:
+                            went, came = [], 0
+                        went.append((len(lines), text))
+                    elif tag == "+":
+                        if came < len(went):
+                            line, before = went[came]
+                            gone, new_ = word_spans(before[1:], text[1:])
+                            words["-"] += [(line, a + 1, b + 1) for a, b in gone]
+                            words["+"] += [(len(lines), a + 1, b + 1) for a, b in new_]
+                        came += 1
+                    else:
+                        went, came = [], 0
                     if tag != " ":
                         # The tint (the syntax's, through the newline) runs to the right edge by itself.
                         changed.append((len(lines), len(text), tag))
@@ -586,6 +672,7 @@ class Changes:
         # over the syntax colors.
         v.erase_regions("git_tab_added")
         v.erase_regions("git_tab_deleted")
+        self._words(v, words)
 
         phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
                                     self._navigate)]
@@ -702,6 +789,7 @@ class Changes:
         rows: Dict[str, List[Optional[Row]]] = {"l": [None], "r": [None]}
         blocks: Dict[int, List[Callable[[int], str]]] = {}
         tinted = {"l": [], "r": []}
+        words = {"l": {"+": [], "-": []}, "r": {"+": [], "-": []}}
         pills: List[tuple] = []         # (right side line, icons, tag)
         hunk_rows: List[int] = []
         for fi, f in enumerate(files):
@@ -718,6 +806,10 @@ class Changes:
                 context: List[tuple] = []       # ...and failing those
                 for (lt, ltext), (rt, rtext) in pairs(h.lines):
                     pill_here = lt not in (" ", None) or rt not in (" ", None)
+                    if lt == "-" and rt == "+":
+                        gone, new_ = word_spans(show(ltext), show(rtext))
+                        words["l"]["-"] += [(len(text["l"]), a + 1, b + 1) for a, b in gone]
+                        words["r"]["+"] += [(len(text["r"]), a + 1, b + 1) for a, b in new_]
                     for side, tag, body in (("l", lt, ltext), ("r", rt, rtext)):
                         if tag is None:
                             if pill_here and side == "r":
@@ -753,6 +845,7 @@ class Changes:
             self._assign_syntax(view)
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
+            self._words(view, words[side])
             out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
                                    sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
@@ -781,6 +874,34 @@ class Changes:
             self.last_y = (-1.0, -1.0)
             sublime.set_timeout(self._sync, 30)
 
+    def _words(self, view: sublime.View, words: Dict[str, List[tuple]]) -> None:
+        """The words that changed in a line, tinted deeper than the line: a
+        fill over the line's tint.  Each token gets the word scope of its own
+        style (scheme.word_scope), so that it keeps its syntax color."""
+        from .scheme import word_scope
+        groups: Dict[str, List[sublime.Region]] = {}
+        styles: Dict[str, dict] = {}
+        for tag, name in (("+", "added"), ("-", "deleted")):
+            for line, a, b in words.get(tag, ()):
+                span = sublime.Region(view.text_point(line, a), view.text_point(line, b))
+                for r, scopes in view.extract_tokens_with_scopes(span):
+                    r = sublime.Region(max(r.a, span.a), min(r.b, span.b))
+                    if r.empty():
+                        continue
+                    if scopes not in styles:
+                        styles[scopes] = view.style_for_scope(scopes)
+                    regions = groups.setdefault(word_scope(view, name, styles[scopes]), [])
+                    if regions and regions[-1].b == r.a:
+                        regions[-1] = sublime.Region(regions[-1].a, r.b)
+                    else:
+                        regions.append(r)
+        old = self.word_keys.get(view.id(), set())
+        for key in old - set(groups):
+            view.erase_regions(key)
+        for scope, regions in groups.items():
+            view.add_regions(scope, regions, scope, "", sublime.DRAW_NO_OUTLINE | sublime.HIDE_ON_MINIMAP)
+        self.word_keys[view.id()] = set(groups)
+
     def _body(self, inner: str) -> str:
         from .history import font_css
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.view)
@@ -792,6 +913,10 @@ class Changes:
         em = self.view.em_width() or CHAR
         I = self.icon
         icons = [
+            # The whole editor for the changes (the other groups folded
+            # away), or back to the layout as it was.
+            I("left", "Back", self.unzoom) if self.zoomed() else I("maximize", "Use the whole editor", self.zoom),
+            "&nbsp;",
             I("unified", "Unified", lambda: self.set_split(False), active=not self.split),
             I("split", "Side by side", lambda: self.set_split(True), active=self.split),
             "&nbsp;",
@@ -802,7 +927,7 @@ class Changes:
             I("down", "Next change", lambda: self.jump(1)),
             "&nbsp;",
         ]
-        icons_px = 6 * (px(ICON * k) + 2 * px(5 * k)) + 3 * em
+        icons_px = 7 * (px(ICON * k) + 2 * px(5 * k)) + 4 * em
         n = len(self.names)
         added = sum(f.added for f in files)
         deleted = sum(f.deleted for f in files)
@@ -834,6 +959,35 @@ class Changes:
                 ' border-bottom: 1px solid {line};">{l}{r}</div>').format(
             w=W - px(8 * k), p=px(6 * k), pl=px(8 * k), bg=col.button_bg, line=col.border,
             l=cell(W - right_w - px(20 * k), left), r=cell(right_w, right, "right") if right_w else "")
+
+    # The whole editor: the layout's lines moved so that this tab's group
+    # covers the window (both sides of a side by side view are in it), the
+    # layout as it was kept in the window's settings for the way back.
+
+    def zoomed(self) -> bool:
+        return bool(self.window.settings().get(ZOOM))
+
+    def zoom(self) -> None:
+        w = self.window
+        if self.zoomed() or w.num_groups() < 2:
+            return
+        layout = w.layout()
+        x1, y1, x2, y2 = layout["cells"][w.get_view_index(self.view)[0]]
+        w.settings().set(ZOOM, layout)
+        w.set_layout({"cells": layout["cells"],
+                      "cols": [0.0 if i <= x1 else 1.0 for i in range(len(layout["cols"]))],
+                      "rows": [0.0 if i <= y1 else 1.0 for i in range(len(layout["rows"]))]})
+        self._after_zoom()
+
+    def unzoom(self) -> None:
+        unzoom(self.window)
+        self._after_zoom()
+
+    def _after_zoom(self) -> None:
+        if self.view.is_valid():
+            self.window.focus_view(self.view)
+            self._show_both()
+            sublime.set_timeout(lambda: self.view.is_valid() and self.draw(), 60)
 
     def green(self) -> str:
         return self.col().green

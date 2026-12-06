@@ -43,14 +43,16 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
     want = (window.settings().get("git_tab.filters") or {}).get(repo, "")
     picked = want if any(ref == want for _, ref, _ in branches) else ""
     which = [picked] if picked else ["--branches", "--remotes", "--tags", "HEAD"]
-    out = r.run("log", *which, "--date-order", "-n", str(LIMIT),
-                "--format=%H" + SEP + "%P" + SEP + "%an" + SEP + "%ar" + SEP + "%D" + SEP + "%s" + SEP + "%b" + END)
+    out = r.run("log", *which, "--date-order", "-n", str(LIMIT), "--date=format:%a, %d %b %Y, %I:%M %p",
+                "--format=" + SEP.join(("%H", "%P", "%an", "%ar", "%D", "%T", "%ae", "%ad", "%s", "%b")) + END)
     commits: List[Commit] = []
     for record in out.split(END):
         parts = record.strip("\n").split(SEP)
-        if len(parts) < 7:
+        if len(parts) < 10:
             continue
-        h, parents, author, age, refs, subject, body = parts[:7]
+        h, parents, author, age, refs, tree, email, date, subject, body = parts[:10]
+        # "Sun, 06 Dec 2026, 09:03 AM": the day and the hour without their zero.
+        date = date.replace(", 0", ", ")
         names = []
         for ref in refs.split(", "):
             ref = ref.strip()
@@ -63,7 +65,8 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
             if ref.endswith("/HEAD"):
                 continue
             names.append(ref)
-        commits.append(Commit(h, subject, author, age, tuple(parents.split()), tuple(names), body.strip()))
+        commits.append(Commit(h, subject, author, age, tuple(parents.split()), tuple(names), body.strip(),
+                              tree=tree, email=email, date=date, all_parents=tuple(parents.split())))
     # Parents beyond the limit are left out, so their lanes end there.
     known = {c.hash for c in commits}
     commits = [c._replace(parents=tuple(p for p in c.parents if p in known)) for c in commits]
@@ -74,7 +77,30 @@ def read_repo(window: sublime.Window, repo: Optional[str] = None) -> Optional[Da
         return files_of(r, h)
 
     return Data(branch, upstream, staged, changes, commits, head if head in known else "", load_files, repo,
-                stashes(r), branches, picked)
+                stashes(r), branches, picked, submodules(r), worktrees(r))
+
+
+def submodules(r: Reader) -> Tuple[str, ...]:
+    """The submodules' paths, as .gitmodules has them."""
+    out = r.run("config", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$")
+    return tuple(line.split(" ", 1)[1] for line in out.splitlines() if " " in line)
+
+
+def worktrees(r: Reader) -> Tuple[Tuple[str, str, bool], ...]:
+    """(path, branch or short hash, this one) for each worktree, the main one first."""
+    here = os.path.realpath(r.run("rev-parse", "--show-toplevel").strip() or ".")
+    found, path, name = [], "", ""
+    for line in r.run("worktree", "list", "--porcelain").splitlines() + [""]:
+        if line.startswith("worktree "):
+            path, name = line[len("worktree "):], ""
+        elif line.startswith("branch "):
+            name = line[len("branch "):].replace("refs/heads/", "", 1)
+        elif line.startswith("HEAD ") and not name:
+            name = line[len("HEAD "):][:8]
+        elif not line and path:
+            found.append((path, name, os.path.realpath(path) == here))
+            path = ""
+    return tuple(found)
 
 
 def read_refs(r: Reader) -> Tuple[Tuple[str, str, bool], ...]:

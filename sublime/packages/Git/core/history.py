@@ -1,6 +1,6 @@
 """
 The Git tab, as rhun has it: the history on the left, each commit a row with
-its piece of the graph, its subject, author and age (the panel's Branches tab
+its piece of the graph, its subject, author and age (the panel's Locations tab
 limits it to one branch); on the right a panel
 with the branch, Commit, Pull, Push, Fetch, Reset All Changes and the
 changed files.  Selecting "Uncommitted changes" shows that panel; selecting a
@@ -69,6 +69,12 @@ class Commit(NamedTuple):
     refs: Tuple[str, ...] = ()
     body: str = ""
     files: Tuple[Tuple[str, str, int, int], ...] = ()   # (status, path, added, deleted)
+    # The commit's details (the panel's table): its tree, the author's
+    # address, the date in full, every parent (parents: those in the graph).
+    tree: str = ""
+    email: str = ""
+    date: str = ""
+    all_parents: Tuple[str, ...] = ()
 
 
 UNCOMMITTED = "uncommitted"
@@ -91,6 +97,8 @@ class Data(NamedTuple):
     stashes: Tuple[Commit, ...] = ()    # data.stashes: a stash as a commit
     branches: Tuple[Tuple[str, str, bool], ...] = ()   # (local/remote/tag, full ref, checked out)
     filter: str = ""                    # the full ref the history is limited to, or every branch
+    submodules: Tuple[str, ...] = ()    # their paths
+    worktrees: Tuple[Tuple[str, str, bool], ...] = ()   # (path, branch, this one)
 
 
 def graph(commits: List[Commit], mid: float = 0.5, bg: str = "#ffffff") -> List[Tuple[tuple, ...]]:
@@ -473,8 +481,8 @@ class Controller:
         self.col = Colors(history)
         self.shapes: List[Tuple[tuple, ...]] = []
         self.images: Dict[int, str] = {}
-        self.opened: set = set()        # the folded groups of the branch list opened
-        self.panel_mode = "changes"     # or "branches": the panel's tab
+        self.opened: set = {"local"}    # the groups of the Locations tab that are open
+        self.panel_mode = "changes"     # or "branches": the panel's Locations tab
         self.selected = 0
         self.hovered = -1
         self.widths = (0, 0)
@@ -616,26 +624,51 @@ class Controller:
             subject_w = cols - 1
         self.cols = (max(4, subject_w), author_w, date_w)
 
-    # The branch list: All, the local branches, remote branches and tags
-    # (the last two folded until opened).  A click shows that branch's
-    # history only (data.read_repo reads the filter), remembered per repository.
+    # Locations: All branches, then a group each for the branches, remotes,
+    # tags, stashes, submodules and worktrees, with its count; a group opens
+    # and folds on a click (the branches open at first).  A click on a branch
+    # or a tag shows its history only (data.read_repo reads the filter,
+    # remembered per repository); on a stash, the stash.
 
-    def _side_items(self) -> List[Tuple[str, str, str, bool]]:
-        """(kind, href, label, current): kind all, head or ref."""
+    def _side_items(self) -> List[Tuple[str, str, str, bool, int, str]]:
+        """(kind, href, label, current, indent, title): kind all, head (a
+        group), ref and stash (a click does something), sub and plain (not)."""
         groups = {"local": [], "remote": [], "tag": []}
         for kind, ref, head in self.data.branches:
             groups[kind].append((ref, head))
-        out = [("all", "all", "All branches", False)]
-        for kind, title in (("local", "LOCAL"), ("remote", "REMOTE"), ("tag", "TAGS")):
-            refs = groups[kind]
-            if not refs:
-                continue
-            opened = kind == "local" or kind in self.opened or any(r == self.data.filter for r, _ in refs)
-            arrow = "" if kind == "local" else (" ▾" if opened else " ▸")
-            out.append(("head", "toggle:" + kind, "{} {}{}".format(title, len(refs), arrow), False))
-            if opened:
-                for ref, head in refs:
-                    out.append(("ref", "ref:" + ref, short_ref(ref), head))
+        remotes: Dict[str, List[str]] = {}
+        for ref, _ in groups["remote"]:
+            remotes.setdefault(short_ref(ref).split("/", 1)[0], []).append(ref)
+        out: List[Tuple[str, str, str, bool, int, str]] = [("all", "all", "All branches", False, 0, "")]
+
+        def group(kind: str, title: str, count: int, filtered: bool = False) -> bool:
+            opened = kind in self.opened or filtered
+            out.append(("head", "toggle:" + kind, "{} {} ({})".format("▾" if opened else "▸", title, count), False, 0, ""))
+            return opened
+
+        on = self.data.filter
+        if group("local", "BRANCHES", len(groups["local"]), any(r == on for r, _ in groups["local"])):
+            for ref, head in groups["local"]:
+                out.append(("ref", "ref:" + ref, short_ref(ref), head, 1, short_ref(ref)))
+        if group("remote", "REMOTES", len(remotes), any(r == on for r, _ in groups["remote"])):
+            for remote, refs in remotes.items():
+                out.append(("sub", "", remote, False, 1, ""))
+                for ref in refs:
+                    out.append(("ref", "ref:" + ref, short_ref(ref).split("/", 1)[-1], False, 2, short_ref(ref)))
+        if group("tag", "TAGS", len(groups["tag"]), any(r == on for r, _ in groups["tag"])):
+            for ref, _ in groups["tag"]:
+                out.append(("ref", "ref:" + ref, short_ref(ref), False, 1, short_ref(ref)))
+        stashes = list(self.data.stashes)
+        if group("stash", "STASHES", len(stashes)):
+            for i, c in enumerate(stashes):
+                out.append(("stash", "stash:{}".format(i), c.subject, False, 1, (c.refs[0] if c.refs else "") + " " + c.subject))
+        if group("submodule", "SUBMODULES", len(self.data.submodules)):
+            for path in self.data.submodules:
+                out.append(("plain", "", path, False, 1, path))
+        if group("worktree", "WORKTREES", len(self.data.worktrees)):
+            for path, branch, here in self.data.worktrees:
+                name = os.path.basename(path.rstrip("/")) or path
+                out.append(("plain", "", name + (" · " + branch if branch else ""), here, 1, path))
         return out
 
     def _visible_rows(self) -> Tuple[int, int]:
@@ -674,10 +707,13 @@ class Controller:
 
     def _side_click(self, href: str) -> None:
         if href.startswith("toggle:"):
-            kind = href.split(":", 1)[1]
-            if kind != "local":
-                self.opened ^= {kind}
-                self.draw()
+            self.opened ^= {href.split(":", 1)[1]}
+            self.draw_panel()
+            return
+        if href.startswith("stash:"):
+            # The stash itself: the left side's Stashes, that one selected.
+            self.saved_rows["stashes"] = int(href.split(":", 1)[1])
+            self.set_mode("stashes")
             return
         ref = "" if href == "all" else href.split(":", 1)[1]
         if ref == self.data.filter:
@@ -883,9 +919,7 @@ class Controller:
             inner = self._stash(c, k, cw)
         else:
             first = "Changes" if c.hash == UNCOMMITTED else "Commit"
-            n = sum(1 for b in self.data.branches if b[0] == "local")
-            branches = "Branches" + ('&nbsp;<span style="color: {};">{}</span>'.format(self.col.muted, n) if n else "")
-            tabs = self.tabs(self.panel, [("changes", first), ("branches", branches)], self.panel_mode,
+            tabs = self.tabs(self.panel, [("changes", first), ("branches", "Locations")], self.panel_mode,
                              lambda key: self.href(lambda key=key: self._panel_tab(key)))
             lh = self._lh()
             inner = self.gap_px(14 * k - lh / 4) + "<div>{}</div>".format(tabs)
@@ -910,32 +944,34 @@ class Controller:
             self.draw_panel()
 
     def _branches(self, k: float, cw: int) -> str:
-        """The branch list: a click limits the history to that branch."""
+        """The Locations tab (_side_items): each group's heading folds it."""
         col = self.col
         em = self.history.em_width() or CHAR
         out = [self.gap_px(14 * k)]
-        room = int(cw / em) - 4
-        for kind, href, label, current in self._side_items():
+        p = self.row_pad()
+        for kind, href, label, current, indent, title in self._side_items():
             if kind == "head":
-                fold = href != "toggle:local"
-                text = '<span style="color: {};">{}</span>'.format(col.muted, nb(label))
-                if fold:
-                    text = '<a href="{}" style="text-decoration: none;">{}</a>'.format(
-                        self.href(lambda h=href: self._side_click(h)), text)
-                out.append(self.gap_px(10 * k))
-                out.append(self.file_row(text))
+                out.append(self.gap_px(4 * k))
+                out.append('<a href="{}" style="display: block; text-decoration: none; color: {}; padding: {}px 0;">{}</a>'.format(
+                    self.href(lambda h=href: self._side_click(h)), col.muted, p, nb(label)))
                 continue
-            on = (href == "all" and not self.data.filter) or href == "ref:" + self.data.filter
+            on = (href == "all" and not self.data.filter) or (kind == "ref" and href == "ref:" + self.data.filter)
+            room = int(cw / em) - 4 - 2 * indent
             mark = ('<span style="color: {};">●</span>&nbsp;'.format(col.green) if current
-                    else "&nbsp;&nbsp;" if kind == "ref" else "")
-            p = self.row_pad()
-            title = ' title="{}"'.format(escape(label, quote=True)) if kind == "ref" else ""
-            out.append(
-                '<a href="{h}"{t} style="display: block; width: {w}px; text-decoration: none; color: {c};'
-                ' padding: {p}px 0 {p}px {pl}px; border-radius: {r}px;{bg}">{m}{l}</a>'.format(w=cw - px(8 * k),
-                    h=self.href(lambda h=href: self._side_click(h)), t=title, c=col.accent if on else col.fg, p=p,
-                    pl=px(8 * k), r=px(RADIUS * k), bg=" background-color: {};".format(col.active) if on else "",
-                    m=mark, l=nb(fit(label, room))))
+                    else "&nbsp;&nbsp;" if indent else "")
+            mark = "&nbsp;&nbsp;" * max(0, indent - 1) + mark
+            color = col.accent if on else col.muted if kind == "sub" else col.fg
+            style = ('display: block; width: {w}px; text-decoration: none; color: {c};'
+                     ' padding: {p}px 0 {p}px {pl}px; border-radius: {r}px;{bg}').format(
+                w=cw - px(8 * k), c=color, p=p, pl=px(8 * k), r=px(RADIUS * k),
+                bg=" background-color: {};".format(col.active) if on else "")
+            inner = mark + nb(fit(label, room))
+            if kind in ("all", "ref", "stash"):
+                out.append('<a href="{}"{} style="{}">{}</a>'.format(
+                    self.href(lambda h=href: self._side_click(h)),
+                    ' title="{}"'.format(escape(title, quote=True)) if title else "", style, inner))
+            else:
+                out.append('<div style="{}">{}</div>'.format(style, inner))
         out.append(self.gap_px(30 * k))
         return "".join(out)
 
@@ -1120,29 +1156,77 @@ class Controller:
         return "".join(out)
 
     def _commit(self, c: Commit, k: float, cw: int) -> str:
+        """A commit: its message, then its details as a table (the label on
+        the left, muted and in italics), then its files.  A value may be cut
+        to the panel's width: a click copies it whole."""
         lh = self._lh()
         em = self.history.em_width() or CHAR
         chars = int(cw / em)
         out = [self.gap_px(20 * k - lh / 2)]
         out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
             escape(line) for line in wrap(c.subject, chars))))
-        out.append(self.gap_px(8 * k))
-        meta = "{} · {} · {}".format(c.hash[:8], c.author, c.age)
-        out.append('<div style="color: {};">{}</div>'.format(self.col.muted, escape(fit(meta, chars))))
-        if c.refs:
-            out.append(self.gap_px(8 * k))
-            out.append("<div>{}</div>".format("&nbsp;".join(
-                '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
-                    self.col.chip, self.col.fg, px(3 * k), px(4 * k), escape(r)) for r in c.refs)))
         if c.body:
-            out.append(self.gap_px(14 * k))
+            out.append(self.gap_px(10 * k))
             out.append('<div style="color: {};">{}</div>'.format(self.col.fg, "<br>".join(
                 escape(line) for line in wrap(c.body, chars))))
-        out.append(self._files(c, k, cw))
+        out.append(self.gap_px(18 * k))
+
+        def chip(text: str, bg: str, fg: str) -> str:
+            return '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
+                bg, fg, px(3 * k), px(5 * k), nb(text))
+
+        files = self.files_of(c)
+        n = len(files)
+        author = c.author + (" <{}>".format(c.email) if c.email else "")
+        parents = c.all_parents or c.parents
+        rows: List[Tuple[str, List[str]]] = [("Hash", [c.hash]), ("Tree", [c.tree]), ("Author", [author]),
+                                             ("Date", [c.date or c.age])]
+        rows.append(("Parent" if len(parents) < 2 else "Parents", list(parents)))
+        label_w = max(len(label) for label, _ in rows + [("Branches", [])])
+        room = max(8, chars - label_w - 1)
+
+        def copied(label: str, value: str) -> str:
+            return '<a href="{}" title="Copy {}" style="text-decoration: none; color: {};">{}</a>'.format(
+                self.href(lambda: self._copy(label, value)), escape(value, quote=True), self.col.fg, nb(fit(value, room)))
+        html: List[Tuple[str, List[str]]] = [(label, [copied(label, v) for v in values if v]) for label, values in rows]
+        if c.refs:
+            # As many to a line as fit.
+            lines, line, used = [], [], 0
+            for r in c.refs:
+                name, r = r, fit(r, room - 2)
+                if line and used + len(r) + 3 > room:
+                    lines.append("&nbsp;".join(line))
+                    line, used = [], 0
+                line.append('<a href="{}" title="Copy {}" style="text-decoration: none;">{}</a>'.format(
+                    self.href(lambda name=name: self._copy("Branch", name)), escape(name, quote=True),
+                    chip(r, self.col.chip, self.col.fg)))
+                used += len(r) + 3
+            lines.append("&nbsp;".join(line))
+            html.append(("Branches", lines))
+        if n or c.hash in self.files:
+            html.append(("Stats", ['<span style="color: {};">{}</span>&nbsp;{}&nbsp;{}'.format(
+                self.col.fg, nb("{} file{} changed:".format(n, "" if n == 1 else "s")),
+                chip("-{}".format(sum(f[3] for f in files)), self.col.danger_bg, self.col.red),
+                chip("+{}".format(sum(f[2] for f in files)), self.col.success_bg, self.col.green))]))
+        first = True
+        for label, values in html:
+            for i, value in enumerate(values):
+                out.append("" if first else self.gap_px(5 * k))
+                first = False
+                out.append('<div>{}{}<span style="color: {};">{}</span></div>'.format(
+                    cell(label_w * em, '<span style="color: {}; font-style: italic;">{}</span>'.format(
+                        self.col.muted, nb(label) if i == 0 else "&nbsp;")),
+                    self.hspace(em), self.col.fg, value))
+        out.append(self._files(c, k, cw, stats=False))
         return "".join(out)
 
-    def _files(self, c: Commit, k: float, cw: int, label: str = "") -> str:
-        """N FILES CHANGED and a row each, a click opening its diff."""
+    def _copy(self, label: str, value: str) -> None:
+        sublime.set_clipboard(value)
+        self.window.status_message("{} copied: {}".format(label, value))
+
+    def _files(self, c: Commit, k: float, cw: int, label: str = "", stats: bool = True) -> str:
+        """N FILES CHANGED (with the lines added and deleted, unless the
+        details above have them) and a row each, a click opening its diff."""
         em = self.history.em_width() or CHAR
         out: List[str] = []
         files = self.files_of(c)
@@ -1152,6 +1236,8 @@ class Controller:
         n = len(files)
         summary = '<span style="color: {};">{} FILE{} CHANGED</span>&nbsp;&nbsp;<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
             self.col.muted, n, "" if n == 1 else "S", self.col.green, added, self.col.red, deleted)
+        if not stats:
+            summary = summary.split("&nbsp;&nbsp;")[0]
         out.append("<div>{}</div>".format(summary))
         stat_w = px(9 * em)
         for status, path, a, d in files:

@@ -22,13 +22,116 @@ TINTS = {
     "incoming": ("blue", 0x1f),
     "open": ("red", 0x17),
 }
+# An added or deleted line and the words that changed inside it are in the
+# scheme's own diff colors when it has them: the background of the first of
+# the line's scopes that has one, and of the words' scope.  Without the
+# line's, it is the tint above; without the words' (or the line's: the two
+# go together), the line's color with WORD_DEEPER more of the green or red.
+SCHEME_DIFF = {
+    "added": ("green", ("diff.inserted", "markup.inserted"), "diff.inserted.char"),
+    "deleted": ("red", ("diff.deleted", "markup.deleted"), "diff.deleted.char"),
+}
+WORD_DEEPER = 0.15
+
+
+def _rgb(color: str) -> list:
+    return [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def _hex(c) -> str:
+    return "#" + "".join("{:02x}".format(max(0, min(255, int(round(v))))) for v in c)
+
+
+def _mix(a, b, t: float) -> list:
+    return [x * t + y * (1 - t) for x, y in zip(a, b)]
+
+
+def diff_colors(view: sublime.View) -> dict:
+    """{"added": (line, words), "deleted": (line, words)}: the colors of the
+    Changes tab's lines and of the changed words in them, as they show on
+    the page."""
+    from .history import theme_palette
+    pal = theme_palette(view)
+    page = _rgb((view.style().get("background") or "#ffffff")[:7])
+
+    def scheme_bg(scope: str):
+        c = (view.style_for_scope(scope).get("background") or "").lower()
+        if len(c) not in (7, 9) or not c.startswith("#"):
+            return None
+        rgb = _mix(_rgb(c), page, int(c[7:9], 16) / 255) if len(c) == 9 else _rgb(c)
+        return None if _hex(rgb) == _hex(page) else rgb
+
+    out = {}
+    for name, (color, line_scopes, word_scope_) in SCHEME_DIFF.items():
+        base = _rgb(pal[color])
+        own = next((c for c in map(scheme_bg, line_scopes) if c), None)
+        line = own or _mix(base, page, TINTS[name][1] / 255)
+        word = scheme_bg(word_scope_) if own else None
+        if word is None or _hex(word) == _hex(line):
+            word = _mix(base, line, WORD_DEEPER)
+        out[name] = (_hex(line), _hex(word))
+    return out
+
+
+# The word scopes each scheme copy has, by its path (word_rules).
+KNOWN: dict = {}
+
+
+def _style_key(style: dict) -> tuple:
+    return ((style.get("foreground") or "").lower(), bool(style.get("bold")), bool(style.get("italic")))
+
+
+def _word_scope(name: str, key: tuple) -> str:
+    fg, bold, italic = key
+    return "git.tab.word.{}.c{}{}{}".format(name, "".join(ch for ch in fg if ch.isalnum()),
+                                            "b" if bold else "", "i" if italic else "")
+
+
+def word_rules(view: sublime.View, base_rules: list) -> list:
+    """The text in a filled region is painted in the region's own color, not
+    the syntax's.  So there is a word scope for each text style the scheme
+    has: the tint as its background, that style's color as its foreground,
+    and diff.py gives each token of a changed word the scope of its style."""
+    diff = diff_colors(view)
+    keys = {_style_key(view.style())}
+    for r in base_rules:
+        if "foreground" not in r and "font_style" not in r:
+            continue
+        for sel in str(r.get("scope", "")).split(","):
+            # The selector's last name is enough to ask for its style.
+            names = [n for n in sel.replace("(", " ").replace(")", " ").split("-")[0].split() if n not in ("|", "&")]
+            if names:
+                keys.add(_style_key(view.style_for_scope(names[-1])))
+    out = []
+    for name in SCHEME_DIFF:
+        bg = diff[name][1]
+        for key in sorted(keys):
+            if not key[0]:
+                continue
+            rule = {"name": "Git tab changed words " + name, "scope": _word_scope(name, key),
+                    "foreground": key[0], "background": bg}
+            style = " ".join(w for w, on in (("bold", key[1]), ("italic", key[2])) if on)
+            if style:
+                rule["font_style"] = style
+            out.append(rule)
+    return out
+
+
+def word_scope(view: sublime.View, name: str, style: dict) -> str:
+    """The scope for a token of `style` in a changed word of an added or
+    deleted line (`name`); the plain text's when the scheme copy has none."""
+    known = KNOWN.get(view.settings().get("color_scheme") or "", ())
+    scope = _word_scope(name, _style_key(style))
+    return scope if scope in known else _word_scope(name, _style_key(view.style()))
 
 
 def rules(view: sublime.View) -> list:
     from .history import theme_palette
     pal = theme_palette(view)
+    diff = diff_colors(view)
     out = [{"name": "Git tab " + name, "scope": "git.tab." + name + ", git.tab.line." + name,
-            "background": pal[color] + "{:02x}".format(alpha)} for name, (color, alpha) in TINTS.items()]
+            "background": diff[name][0] if name in diff else pal[color] + "{:02x}".format(alpha)}
+           for name, (color, alpha) in TINTS.items()]
     # The + and - at the start of a diff's line: muted, as the numbers are.
     from .history import Colors
     col = Colors(view)
@@ -148,7 +251,9 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
         return None
     if not isinstance(data, dict):
         return None
-    data["rules"] = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")] + rules(view)
+    base_rules = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")]
+    words = word_rules(view, base_rules)
+    data["rules"] = base_rules + rules(view) + words
     name = os.path.basename(res)
     if view.settings().get("git_tab.history"):
         # The history: its selected row is the caret's line, highlighted
@@ -170,7 +275,9 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
     if not same:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
-    return "Packages/User/Git/{}/{}".format(FOLDER, name)
+    resource = "Packages/User/Git/{}/{}".format(FOLDER, name)
+    KNOWN[resource] = {r["scope"] for r in words}
+    return resource
 
 
 # A diff's lines in the file's own syntax, tinted by the color scheme
