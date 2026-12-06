@@ -13,6 +13,7 @@ ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
 	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
 	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2,
+	'bin': 1.0, 'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
 # The buttons of the bar are drawn larger inside their box, about the centre: the shapes keep a
 # margin of three units on the 24-unit grid, which at this zoom is under one. The box itself stays
@@ -25,6 +26,7 @@ TONES = {
 	# the primary action's icon is the plain text colour, as the console's text is; only its tinted
 	# background marks it as the main one
 	'disabled': ('foreground', 0.35), 'primary': ('foreground', 1.0), 'danger': ('redish', 1.0), 'ghost': ('foreground', 0.0),
+	'accent': ('accent', 1.0),
 }
 # -- stroke icons ---------------------------------------------------------------------------
 # The mockups use 24-unit line icons (Lucide geometry, 2-unit strokes, round joins). Unicode
@@ -49,6 +51,9 @@ ICONS = {
 	'restart': (('path', 'M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4 M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4'),),
 	# clears the console: a bin
 	'trash': (('path', 'M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3'),),
+	# the same bin at the end of a row of the breakpoints tab: at the size of the row's text and not
+	# zoomed as the buttons of the bar are, so there is room in its square to draw it lower (`drop`)
+	'bin': (('path', 'M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3'),),
 	'over': (('poly', ((9, 18), (15, 12), (9, 6)), False),),
 	'into': (('poly', ((6, 9), (12, 15), (18, 9)), False),),
 	'out': (('poly', ((6, 15), (12, 9), (18, 15)), False),),  # step out leaves the frame: upward chevron
@@ -63,6 +68,14 @@ ICONS = {
 	'edit': (('poly', ((2, 22), (3.5, 16.5), (17, 3), (21, 7), (7.5, 20.5)), True), ('line', (15, 5), (19, 9))),
 	'breakpoint': (('disc', (12, 12), 6),),
 	'unchecked': (('arc', (12, 12), 6, 0, 360),),
+	# The breakpoints tab. A checkbox: a filled square with the tick cut out of it, and the empty
+	# square. Then what a breakpoint is, told by its mark as in the gutter of other editors: a dot
+	# stops, a dot with an equals sign stops when something holds (a condition or a hit count), a
+	# diamond prints and goes on
+	'checked': (('srect', 4.5, 4.5, 19.5, 19.5, 2.5), ('cut', ('poly', ((8, 12.4), (10.9, 15.2), (16.2, 9.2)), False))),
+	'box': (('rrect', 4.5, 4.5, 19.5, 19.5, 2.5),),
+	'breakpoint-condition': (('disc', (12, 12), 7.5), ('cut', ('line', (8.8, 10), (15.2, 10))), ('cut', ('line', (8.8, 14), (15.2, 14)))),
+	'logpoint': (('solid', ((12, 5), (19, 12), (12, 19), (5, 12))),),
 	# the toolbar's way to the breakpoints view: a breakpoint dot inside a ring
 	'breakpoints': (('arc', (12, 12), 9, 0, 360), ('disc', (12, 12), 4)),
 	'settings': (
@@ -180,8 +193,13 @@ def _icon_coverage(shapes, x, y, pixel, stroke=STROKE):
 	"""Coverage in 0..1 of the icon at point (x, y) in 24-unit space; `pixel` is one device pixel."""
 	half = stroke / 2
 	coverage = 0.0
+	# what the `cut` shapes take back out of the others, so the background shows through them
+	cut = 0.0
 	for shape in shapes:
 		kind = shape[0]
+		if kind == 'cut':
+			cut = max(cut, _icon_coverage((shape[1],), x, y, pixel, stroke))
+			continue
 		if kind == 'line':
 			(_, a, b) = shape
 			d = _segment_distance(x, y, a[0], a[1], b[0], b[1]) - half
@@ -223,7 +241,7 @@ def _icon_coverage(shapes, x, y, pixel, stroke=STROKE):
 			(_, (cx, cy), radius) = shape
 			d = math.hypot(x - cx, y - cy) - radius
 		coverage = max(coverage, max(0.0, min(1.0, 0.5 - d / pixel)))
-	return coverage
+	return coverage * (1.0 - cut)
 
 
 def _png(width, height, rows):
@@ -256,3 +274,20 @@ def icon_data_uri(name, color, size, alpha=1.0, drop=0.0):
 			coverage = _icon_coverage(shapes, origin + (column + 0.5) * pixel, y, pixel, stroke)
 			rows.extend((*rgb, int(round(coverage * alpha * 255))))
 	return 'data:image/png;base64,' + base64.b64encode(_png(size, size, rows)).decode('ascii')
+
+
+# The marks of a conditional breakpoint and of a logpoint for the gutter of a file, which takes an
+# image from the package and tints it with the colour of the breakpoint's scope: the shapes of the
+# breakpoints tab in white, the size of Sublime's own `circle` (16 points, with @2x and @3x), which
+# stays the mark of a plain breakpoint. `python3 modules/ui/icons.py` writes them again
+GUTTER = {'condition': 'breakpoint-condition', 'logpoint': 'logpoint'}
+
+if __name__ == '__main__':
+	import os
+	folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'contributes', 'Images', 'gutter')
+	os.makedirs(folder, exist_ok=True)
+	for file, name in GUTTER.items():
+		for scale, suffix in ((1, ''), (2, '@2x'), (3, '@3x')):
+			uri = icon_data_uri(name, '#ffffff', 16 * scale)
+			with open(os.path.join(folder, file + suffix + '.png'), 'wb') as out:
+				out.write(base64.b64decode(uri.split(',', 1)[1]))

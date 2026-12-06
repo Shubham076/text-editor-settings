@@ -14,6 +14,16 @@ LINE = 2.03          # console / terminal transcript row height
 CONTROL = 1.7        # chevron / breakpoint marker slot
 ACTION = 2.2         # inline action button slot (edit, remove, add)
 TOOL = 2.65          # toolbar button slot
+# The breakpoints tab: the list's share of the width, the line under a row saying what was added
+# to the breakpoint, a row holding a boxed field, and its label
+LIST_SHARE = 0.4
+NOTE = 1.45
+FIELD_ROW = 2.9
+FIELD_LABEL = 8.2
+# how far the marks of the tab are drawn down their square, to sit on the middle of the text beside them
+MARK_DROP = 2.6
+# ...and the bin at the end of a row, which fills more of its square: any lower and its foot is cut off
+BIN_DROP = 1.4
 TOOLBAR = 3.8
 TABS_HEIGHT = 3.4
 FOOTER = 2.75
@@ -116,6 +126,16 @@ a { color: var(--foreground); text-decoration: none; }
 .frame { padding-top: 0.57rem; padding-bottom: 0.57rem; margin-top: 0.1rem; margin-bottom: 0.1rem; padding-left: 0.9rem; padding-right: 0.9rem; border-radius: 0.3rem; white-space: nowrap; }
 .frame.selected { background-color: $selection; }
 .selected a, .selected .muted { color: var(--foreground); }
+.btn { padding: 0.32rem 0.7rem; border-radius: 0.35rem; background-color: color(var(--foreground) alpha(0.14)); color: var(--foreground); }
+.btn.off { background-color: color(var(--foreground) alpha(0.06)); color: color(var(--foreground) alpha(0.4)); }
+.bp { padding-top: $rowpadrem; padding-bottom: $rowpadrem; padding-left: 0.4rem; padding-right: 0.4rem; border-radius: 0.35rem; white-space: nowrap; }
+.bp.selected { background-color: $selection; }
+.bp-note { padding-top: 0.15rem; font-size: 0.9rem; color: color(var(--foreground) alpha(0.72)); white-space: nowrap; }
+.field-row { padding-top: $fieldpadrem; padding-bottom: $fieldpadrem; white-space: nowrap; }
+.field { padding-top: 0.45rem; padding-bottom: 0.45rem; padding-left: 0; padding-right: 0; border: 1px solid color(var(--foreground) alpha(0.2)); border-radius: 0.35rem; background-color: $field; }
+.field.tall { display: inline-block; padding-left: 0.8rem; padding-right: 0.8rem; }
+.field.tall.ghost { padding-left: 0; padding-right: 0; border: 1px solid var(--background); background-color: var(--background); }
+.field-row.tall { padding-top: $fieldtoprem; padding-bottom: $fieldbottomrem; }
 .pane-status { padding-top: 0.6rem; padding-bottom: 0.6rem; border-top: 1px solid $line; color: color(var(--foreground) alpha(0.78)); }
 '''
 COLORS = {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import sys
 import types
@@ -94,64 +95,161 @@ class DashboardLayoutTests(unittest.TestCase):
 		width = int(re.search(r'class="pane columns[^"]*" style="width:(\d+)px', wide).group(1))
 		self.assertEqual(width, ui.px(ui.total * style.STACK_SHARE - 2 * style.PANE_PAD - 0.15))
 
-	def test_breakpoints_tab_is_breakpoints_beside_logpoints_with_buttons_that_say_what_they_do(self):
+	def test_breakpoints_tab_is_the_list_beside_the_settings_with_filled_buttons(self):
 		style = self.loaded['_live_test.modules.ui.style']
 		ui = self.make_ui(body=True, layout='breakpoints')
 		ui.render()
 		phantoms = ui.phantoms.update.call_args.args[0]
 		left, right = phantoms[3][1], phantoms[4][1]
 		self.assertGreater(ui.total, 68)
-		# two panes of the same width, as wide as the panel between them
+		# the list takes its share of the width, the settings the rest
 		self.assertIn('pane columns first', left)
 		self.assertIn('pane columns last', right)
+		widths = [int(re.search(r'class="pane columns[^"]*" style="width:(\d+)px', item).group(1)) for item in (left, right)]
+		self.assertEqual(widths[0], ui.px(ui.total * style.LIST_SHARE - 2 * style.PANE_PAD - 0.15))
+		self.assertGreater(widths[1], widths[0])
 		self.assertIn('Breakpoints (0)', left)
-		self.assertIn('Logpoints (0)', right)
-		# the way to make one is on the pane, by name, also while there is none
-		self.assertIn('title="Add a logpoint at the line of the cursor">Add&nbsp;logpoint</a>', right)
-		self.assertIn('Put the cursor on the line, then Add logpoint', right)
-		self.assertNotIn('Logpoints', left)
+		self.assertNotIn('Logpoints', left + right)
+		# one is made in the file, and while there is none the list says so
+		self.assertIn('Click beside a line number', left)
+		self.assertNotIn('Add', left)
 		# the two that act on every breakpoint are words, and unavailable while there is none
 		for label, title in (('Disable&nbsp;all', 'Disable all breakpoints'), ('Remove&nbsp;all', 'Remove all breakpoints')):
-			self.assertIn('title="{} · unavailable">{}</span>'.format(title, label), left)
-		# the rows of a pane are capped, so the icons at the end of each row stay near the text
-		self.assertLessEqual(ui.total / 2 - 2 * style.PANE_PAD, style.PANE_CONTENT + ui.total)
+			self.assertIn('class="btn small off" title="{} · unavailable">{}</span>'.format(title, label), left)
+		# nothing is selected, and the other pane says what it is for
+		self.assertIn('Select a breakpoint to give it a condition', right)
+		self.assertNotIn('class="field"', right)
 
-	def test_a_logpoint_is_listed_on_the_right_with_what_it_prints(self):
-		dap = self.loaded['_live_test.modules.dap']
+	def source_breakpoint(self, line, file='/src/app/main.go', **added):
+		item = self.loaded['_live_test.modules.dap'].SourceBreakpoint()
+		settings = dict(condition=None, hitCondition=None, logMessage=None)
+		settings.update(added)
+		item.__dict__.update(file=file, line=line, column=None, enabled=True, tag=str(line), name=os.path.basename(file),
+			dap=types.SimpleNamespace(**settings))
+		return item
+
+	def breakpoints_tab(self, *items):
 		ui = self.make_ui(body=True, layout='breakpoints')
-
-		def breakpoint(line, message=None):
-			item = dap.SourceBreakpoint.__new__(dap.SourceBreakpoint)
-			item.__dict__.update(file='/src/app/main.go', line=line, enabled=True, tag=str(line), name='main.go',
-				dap=types.SimpleNamespace(logMessage=message))
-			return item
-
-		ui.backend.breakpoints.source = [breakpoint(10), breakpoint(20, 'user is {name}')]
+		source = ui.backend.breakpoints.source
+		source.extend(items)
+		source.updated = Mock()
 		ui.backend.breakpoints.set_all_enabled = Mock()
-		ui.backend.breakpoints.remove_only = Mock()
+		ui.backend.breakpoints.remove_all = Mock()
 		ui.backend._on_navigate_to_source = Mock()
+		return ui
+
+	def panes(self, ui):
 		ui.render()
 		phantoms = ui.phantoms.update.call_args.args[0]
-		left, right = phantoms[3][1], phantoms[4][1]
+		return phantoms[3][1], phantoms[4][1]
 
-		self.assertIn('Breakpoints (1)', left)
-		self.assertIn('Line 10', left)
-		self.assertNotIn('Line 20', left)
-		self.assertIn('Logpoints (1)', right)
-		self.assertIn('Line 20 · user is {name}', right)
-		self.assertNotIn('Line 10', right)
-		# with something to act on they are links
-		self.assertIn('title="Disable all breakpoints">Disable&nbsp;all</a>', left)
-		self.assertIn('title="Remove all breakpoints">Remove&nbsp;all</a>', left)
+	def click(self, ui, html, title):
+		ui.handlers[re.search(r'href="([^"]*)"[^>]*title="{}"'.format(re.escape(title)), html).group(1)]()
 
-		# all of this column: the logpoint is not one of them, and is still there after either
+	def test_one_list_says_what_was_added_to_each_breakpoint(self):
+		ui = self.breakpoints_tab(self.source_breakpoint(10), self.source_breakpoint(20, logMessage='user is {name}'),
+			self.source_breakpoint(30, condition='count > 3', hitCondition='>= 2'))
+		left, right = self.panes(ui)
+		self.assertIn('Breakpoints (3)', left)
+		rows = re.split(r'<div class="bp(?=[ "])', left)[1:]
+		self.assertEqual(len(rows), 3)
+		icons = self.loaded['_live_test.modules.ui.icons']
+		mark = lambda name: icons.icon_data_uri(name, ui.tint('danger'), ui.px(icons.ICON_SIZES[name]) * 2, 1.0,
+			self.loaded['_live_test.modules.ui.style'].MARK_DROP)
+		# a plain one is its name and line and nothing under it
+		self.assertIn('main.go:10', rows[0])
+		self.assertIn(mark('breakpoint'), rows[0])
+		self.assertNotIn('bp-note', rows[0])
+		# every row ends in the bin that removes it
+		self.assertTrue(all('title="Remove main.go:{}"'.format(line) in row for line, row in zip((10, 20, 30), rows)))
+		# a logpoint and a conditional one have their own mark, and what was added in words
+		self.assertIn(mark('logpoint'), rows[1])
+		self.assertIn('logs user is {name}', rows[1])
+		self.assertIn(mark('breakpoint-condition'), rows[2])
+		self.assertIn('when count &gt; 3 · hits &gt;= 2', rows[2])
+		# the first is selected, and the other pane is about it
+		self.assertTrue(rows[0].startswith(' selected"'))
+		self.assertIn('app/main.go:10', right)
+		# with something to act on the two for all of them are links, and act on all of them
 		for title in ('Disable all breakpoints', 'Remove all breakpoints'):
-			ui.handlers[re.search(r'href="([^"]*)"[^>]*title="{}"'.format(title), left).group(1)]()
-		enabled, only = ui.backend.breakpoints.set_all_enabled.call_args.args
-		self.assertFalse(enabled)
-		items = ui.backend.breakpoints.source
-		self.assertEqual([only(item) for item in items], [True, False])
-		self.assertEqual([ui.backend.breakpoints.remove_only.call_args.args[0](item) for item in items], [True, False])
+			self.click(ui, left, title)
+		self.assertEqual(ui.backend.breakpoints.set_all_enabled.call_args.args, (False,))
+		ui.backend.breakpoints.remove_all.assert_called_once_with()
+
+	def test_selecting_a_breakpoint_shows_its_settings_and_a_field_asks_for_its_text(self):
+		plain, logpoint = self.source_breakpoint(10), self.source_breakpoint(20, logMessage='user is {name}')
+		ui = self.breakpoints_tab(plain, logpoint)
+		left, right = self.panes(ui)
+		# every field of the plain one is empty and says what goes in it
+		for label, placeholder in (('Condition', 'it stops only when this is true'), ('Hit count', 'such as &gt;= 3'), ('Log message', 'only {expressions} in braces are evaluated')):
+			self.assertIn(label, right)
+			self.assertIn(placeholder, right)
+		self.assertEqual(right.count('class="field"'), 3)
+
+		self.click(ui, left, 'Settings of main.go:20')
+		left, right = self.panes(ui)
+		self.assertTrue(re.split(r'<div class="bp(?=[ "])', left)[2].startswith(' selected"'))
+		self.assertIn('app/main.go:20', right)
+		self.assertIn('user is {name}', right)
+
+		# a field is typed into at the top of the window, not in a panel that would take the place
+		# of this one; what is typed is stored and sent
+		asked = self.loaded['_live_test.modules.ui'].InputText.shown
+		self.click(ui, right, 'Add a condition')
+		self.assertEqual((asked[-1].placeholder, asked[-1].initial), ('Condition for main.go:20 (leave empty for none)', None))
+		self.window.show_input_panel.assert_not_called()
+		asked[-1].confirm(' count > 3 ')
+		self.assertEqual(logpoint.dap.condition, 'count > 3')
+		ui.backend.breakpoints.source.updated.assert_called_once_with(logpoint)
+		# nothing typed takes it away again
+		left, right = self.panes(ui)
+		self.click(ui, right, 'Change the log message')
+		self.assertEqual(asked[-1].initial, 'user is {name}')
+		asked[-1].confirm('')
+		self.assertIsNone(logpoint.dap.logMessage)
+
+	def test_a_long_value_is_cut_short_in_the_list_and_wraps_in_its_field(self):
+		condition = ' and '.join('part_{} > {}'.format(number, number) for number in range(14))
+		ui = self.breakpoints_tab(self.source_breakpoint(10, condition=condition))
+		left, right = self.panes(ui)
+		# the list has one line for it, ending in an ellipsis
+		note = re.search(r'">([^<]*)</span></span></div>', left.split('class="bp-note">')[1]).group(1)
+		self.assertTrue(note.startswith('when part_0 &gt; 0 and'))
+		self.assertTrue(note.endswith('…'))
+		self.assertNotIn('part_13', note)
+		# its field grows down to hold all of it, with the label beside the first line
+		field = right.split('class="field tall" ')[1].split('</div></div>')[0]
+		lines = re.findall(r'<div><a [^>]*title="Change the condition">([^<]*)</a>', field)
+		self.assertGreater(len(lines), 1)
+		self.assertEqual(' '.join(lines).replace('&nbsp;', ' ').replace('&gt;', '>'), condition)
+		self.assertIn('class="field-row tall"', right)
+		self.assertEqual(right.split('class="field tall ghost"')[1].count('<div>&nbsp;</div>'), len(lines) - 1)
+		# the other fields stay one line
+		self.assertEqual(right.count('class="field"'), 2)
+		# past the most lines a field grows to, the rest is in the input that a click opens
+		ui.backend.breakpoints.source[0].dap.condition = condition * 8
+		left, right = self.panes(ui)
+		lines = re.findall(r'<div><a [^>]*title="Change the condition">([^<]*)</a>', right)
+		self.assertEqual(len(lines), self.loaded['_live_test.modules.ui.breakpoints'].FIELD_LINES)
+		self.assertTrue(lines[-1].endswith('…'))
+
+	def test_a_new_breakpoint_is_selected_and_a_removed_one_gives_way_to_its_neighbour(self):
+		first, second = self.source_breakpoint(10), self.source_breakpoint(20)
+		ui = self.breakpoints_tab(first, second)
+		self.panes(ui)
+		self.assertIs(ui.breakpoints.selected, first)
+		added = self.source_breakpoint(15)
+		ui.backend.breakpoints.source.append(added)
+		left, right = self.panes(ui)
+		self.assertIs(ui.breakpoints.selected, added)
+		self.assertIn('app/main.go:15', right)
+		ui.backend.breakpoints.source.remove(added)
+		self.panes(ui)
+		self.assertIs(ui.breakpoints.selected, second)
+		del ui.backend.breakpoints.source[:]
+		left, right = self.panes(ui)
+		self.assertIsNone(ui.breakpoints.selected)
+		self.assertIn('Select a breakpoint', right)
 
 	def test_breakpoints_control_is_global_and_marks_the_bottom_control_active(self):
 		ui = self.make_ui(body=True, layout='breakpoints')

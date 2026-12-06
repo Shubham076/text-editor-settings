@@ -76,7 +76,7 @@ class SourceBreakpoint(Breakpoint):
 		column = json.get('column')
 		enabled = json['enabled']
 		breakpoint = SourceBreakpoint(breakoints, file, line, column, enabled)
-		breakpoint.dap.hitCondition = json['condition']
+		breakpoint.dap.condition = json['condition']
 		breakpoint.dap.logMessage = json['logMessage']
 		breakpoint.dap.hitCondition = json['hitCondition']
 		return breakpoint
@@ -94,11 +94,26 @@ class SourceBreakpoint(Breakpoint):
 		return ui.Images.shared.dot
 
 	@property
+	def kind(self):
+		'''What it does when the program gets there: `log` prints and goes on, `condition` stops when its condition or hit count holds, `plain` stops'''
+		if self.dap.logMessage:
+			return 'log'
+		if self.dap.condition or self.dap.hitCondition:
+			return 'condition'
+		return 'plain'
+
+	@property
 	def gutter_icon(self):
-		if not self.enabled or not self.verified:
-			return 'circle'
-		if self.dap.logMessage or self.dap.condition or self.dap.hitCondition:
-			return 'bookmark'
+		'''The mark in the gutter, the same three as in the breakpoints tab: a dot, a dot with an equals sign, a diamond
+
+		The dot is Sublime's own `circle`; the other two are images of this package drawn to its size
+		(`modules/ui/icons.py`). Disabled or not yet verified, a breakpoint keeps its shape: the colour
+		of its scope says that it is off.
+		'''
+		if self.kind == 'log':
+			return core.package_path_relative('contributes/Images/gutter/logpoint.png')
+		if self.kind == 'condition':
+			return core.package_path_relative('contributes/Images/gutter/condition.png')
 		return 'circle'
 
 	def scope(self):
@@ -163,9 +178,9 @@ class SourceBreakpointGutterPhantom:
 			column_point = self.view.text_point(line - 1, column - 1)
 			self.column_phantom = ui.RawPhantom(self.view, sublime.Region(column_point), self.column_html(), on_navigate=lambda _: self.on_click_inline())
 
-	# the inline marker of a column breakpoint, per gutter icon: a disc like the gutter's circle, a
-	# diamond for the bookmark of a conditional or log point, a ring while unverified
-	COLUMN_GLYPHS = {'circle': '●', 'bookmark': '◆', 'unverified': '○'}
+	# the inline marker of a column breakpoint, per kind: a disc like the gutter's circle, a disc in
+	# a ring for a conditional one, a diamond for a logpoint, a ring while unverified
+	COLUMN_GLYPHS = {'plain': '●', 'condition': '◉', 'log': '◆', 'unverified': '○'}
 
 	def column_html(self) -> str:
 		'''The inline marker of a column breakpoint: the gutter marker's shape, in the gutter marker's colour
@@ -178,7 +193,7 @@ class SourceBreakpointGutterPhantom:
 		it sits in the text like the icon sits in the gutter.
 		'''
 		breakpoint = self.breakpoint
-		glyph = self.COLUMN_GLYPHS['unverified' if breakpoint.enabled and not breakpoint.verified else breakpoint.gutter_icon]
+		glyph = self.COLUMN_GLYPHS['unverified' if breakpoint.enabled and not breakpoint.verified else breakpoint.kind]
 		colour = 'var(--redish)' if breakpoint.enabled else 'color(var(--foreground) alpha(0.45))'
 		size = max(8, int(round(self.view.line_height() * 0.5)))
 		return '''

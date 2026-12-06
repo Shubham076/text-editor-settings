@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from pathlib import Path
+import struct
 import sys
 import types
 import unittest
@@ -25,6 +26,7 @@ class BreakpointMarkerTests(unittest.TestCase):
 		core.run = lambda function: function
 		core.wait_for_view_to_load = AsyncMock()
 		core.JSON = dict
+		core.package_path_relative = lambda component: 'Packages/Debugger/' + component
 		ui = types.ModuleType('_breakpoint_marker_test.ui')
 		cls.images = types.SimpleNamespace(**{
 			name: types.SimpleNamespace(file=name + '.png')
@@ -75,13 +77,29 @@ class BreakpointMarkerTests(unittest.TestCase):
 		self.assertEqual(self.breakpoint.gutter_icon, 'circle')
 		self.assertEqual(self.breakpoint.scope(), 'region.redish.debugger')
 
-	def test_conditional_and_log_points_have_special_native_marker(self):
-		for attribute in ('condition', 'hitCondition', 'logMessage'):
+	def test_conditional_and_log_points_have_the_marks_of_the_breakpoints_tab(self):
+		gutter = 'Packages/Debugger/contributes/Images/gutter/'
+		for attribute, icon in (('condition', 'condition.png'), ('hitCondition', 'condition.png'), ('logMessage', 'logpoint.png')):
 			with self.subTest(attribute=attribute):
 				setattr(self.breakpoint.dap, attribute, 'value')
-				self.assertEqual(self.breakpoint.gutter_icon, 'bookmark')
+				self.assertEqual(self.breakpoint.gutter_icon, gutter + icon)
 				self.assertEqual(self.breakpoint.scope(), 'region.redish.debugger')
+				# off, it keeps its shape and takes the muted colour
+				self.breakpoint.enabled = False
+				self.assertEqual(self.breakpoint.gutter_icon, gutter + icon)
+				self.assertEqual(self.breakpoint.scope(), 'comment')
+				self.breakpoint.enabled = True
 				setattr(self.breakpoint.dap, attribute, None)
+		# one that both prints and has a condition is a logpoint: it does not stop
+		self.breakpoint.dap.condition, self.breakpoint.dap.logMessage = 'x > 1', 'x is {x}'
+		self.assertEqual(self.breakpoint.gutter_icon, gutter + 'logpoint.png')
+
+	def test_the_gutter_images_are_in_the_package_at_the_sizes_of_the_native_circle(self):
+		folder = Path(__file__).resolve().parents[1] / 'contributes' / 'Images' / 'gutter'
+		for name in ('condition', 'logpoint'):
+			for suffix, size in (('', 16), ('@2x', 32), ('@3x', 48)):
+				data = (folder / (name + suffix + '.png')).read_bytes()
+				self.assertEqual(struct.unpack('>II', data[16:24]), (size, size))
 
 	def test_render_uses_native_icon_without_loading_png(self):
 		view = Mock()
@@ -117,11 +135,13 @@ class BreakpointMarkerTests(unittest.TestCase):
 		self.assertIn('>●</a>', html)
 		self.assertIn('font-size: 15px;', html)
 		view.style_for_scope.assert_not_called()
-		# a conditional point takes a diamond for the gutter's bookmark, an unverified one a ring,
+		# a conditional point takes a disc in a ring, a logpoint a diamond, an unverified one a ring,
 		# a disabled one the disc dimmed like the gutter's comment-coloured icon
 		breakpoint.dap.condition = 'x > 1'
+		self.assertIn('>◉</a>', marker.column_html())
+		breakpoint.dap.logMessage = 'x is {x}'
 		self.assertIn('>◆</a>', marker.column_html())
-		breakpoint.dap.condition = None
+		breakpoint.dap.condition = breakpoint.dap.logMessage = None
 		breakpoint._result = types.SimpleNamespace(verified=False, line=None, column=None)
 		self.assertIn('>○</a>', marker.column_html())
 		breakpoint._result = None

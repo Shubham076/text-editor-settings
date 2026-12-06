@@ -5,7 +5,7 @@ from html import escape
 
 from .icons import ICON_SIZES, TONES, icon_data_uri
 from .style import (
-	ACTION, CH, CHIP_PAD, COLORS, CONTROL, CSS, HEADING_LINE, LINE, PAD, PANE_PAD, ROW,
+	ACTION, CH, CHIP_PAD, COLORS, CONTROL, CSS, FIELD_ROW, HEADING_LINE, LINE, PAD, PANE_PAD, ROW,
 	TAB_PAD, TABS_HEIGHT, TEXT_LINE, TOOL, TOOLBAR_PAD, ZW,
 )
 
@@ -63,9 +63,9 @@ class Renderer:
 	def row(self, content, css=''):
 		return '<div class="row {}">{}{}</div>'.format(css, ZW, content)
 
-	def button(self, name, title, callback, enabled=True, css='', width=ACTION, tone='muted'):
+	def button(self, name, title, callback, enabled=True, css='', width=ACTION, tone='muted', drop=0.0):
 		"""An icon action inside a fixed-width slot so columns of actions line up."""
-		content = self.icon(name, tone if enabled else 'disabled')
+		content = self.icon(name, tone if enabled else 'disabled', drop=drop)
 		if not enabled:
 			inner = '<span class="icon-button disabled {}" title="{}">{}</span>'.format(css, escape(title + ' · unavailable', quote=True), content)
 		else:
@@ -177,6 +177,9 @@ class Renderer:
 			'$padrem': '{}rem'.format(PAD), '$panepadrem': '{}rem'.format(PANE_PAD),
 			'$rowpadrem': '{:.3f}rem'.format((row - TEXT_LINE) / 2), '$headpadrem': '{:.3f}rem'.format((row - HEADING_LINE) / 2),
 			'$linepadrem': '{:.3f}rem'.format((LINE - TEXT_LINE) / 2), '$tabpadrem': '{:.3f}rem'.format((TABS_HEIGHT - 0.07 - TEXT_LINE) / 2),
+			'$fieldpadrem': '{:.3f}rem'.format((FIELD_ROW - TEXT_LINE) / 2),
+			# a field grown to several lines is a block, which minihtml sets lower in its row by the block's own bottom padding
+			'$fieldtoprem': '{:.3f}rem'.format((FIELD_ROW - TEXT_LINE) / 2 - 0.45), '$fieldbottomrem': '{:.3f}rem'.format((FIELD_ROW - TEXT_LINE) / 2 + 0.45),
 			'$tabsiderem': '{}rem'.format(TAB_PAD), '$chippadrem': '{}rem'.format(CHIP_PAD), '$toolpadrem': '{:.3f}rem'.format(TOOLBAR_PAD),
 		}.items():
 			css = css.replace(key, value)

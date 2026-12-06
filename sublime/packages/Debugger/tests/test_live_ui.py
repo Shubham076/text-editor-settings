@@ -51,6 +51,17 @@ class FakeInputListItem:
 	preview: Any = None
 
 
+class FakeInputText:
+	"""`ui.InputText` without sublime: records what was asked instead of opening the input at the top"""
+	shown: list = []
+
+	def __init__(self, run, placeholder=None, initial=None):
+		self.confirm, self.placeholder, self.initial = run, placeholder, initial
+
+	def run(self):
+		type(self).shown.append(self)
+
+
 class FakeInputList:
 	"""`ui.InputList` without sublime: records what was shown instead of opening a quick panel"""
 	shown: list = []
@@ -157,9 +168,11 @@ class LiveTests(unittest.TestCase):
 		ui_package.RawPhantom = Mock()
 		ui_package.InputListItem = FakeInputListItem
 		ui_package.InputList = type('InputList', (FakeInputList,), {'shown': []})
+		ui_package.InputText = type('InputText', (FakeInputText,), {'shown': []})
 		self.core = types.SimpleNamespace(run=lambda fn: fn, edit=Mock(), Event=Event, platform=types.SimpleNamespace(unicode_checked_sigil='●'),
 			CancelledError=asyncio.CancelledError, Dispose=type('Dispose', (), {'dispose_add': lambda *args: None}))
 		self.dap = types.SimpleNamespace(ConfigurationCompound=type('Compound', (), {}), SourceBreakpoint=type('SourceBreakpoint', (), {}), Error=Exception,
+			**{name: type(name, (), {}) for name in ('ExceptionBreakpointsFilter', 'FunctionBreakpoint', 'DataBreakpoint')},
 			Variable=types.SimpleNamespace(from_evaluate=lambda session, name, response: types.SimpleNamespace(session=session, name=name, value=response.result)))
 		self.settings = types.SimpleNamespace(font_size=None, font_face=None, line_padding=0, session_panels=True)
 		self.console_class = type('ConsoleOutputPanel', (), {})
@@ -202,6 +215,8 @@ class LiveTests(unittest.TestCase):
 		self.view.em_width.return_value = 1
 		self.view.settings().get.side_effect = lambda key, default=None: default
 		self.window = Mock()
+		self.window.folders.return_value = ['/src']
+		self.window.find_open_file.return_value = None
 		self.panel = self.console_class()
 		self.panel.debugger = self.backend
 		self.panel.view = self.view
