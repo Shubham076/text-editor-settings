@@ -12,7 +12,7 @@ import zlib
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
 	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
-	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2,
+	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
 # The buttons of the bar are drawn larger inside their box, about the centre: the shapes keep a
@@ -51,6 +51,8 @@ ICONS = {
 	'restart': (('path', 'M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4 M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4'),),
 	# clears the console: a bin
 	'trash': (('path', 'M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3'),),
+	# to the end of the output: lines of it, and an arrow down onto the last
+	'to-end': (('path', 'M4 6h8 M4 10.5h6 M17 4.5v10 M13.5 11l3.5 3.5l3.5 -3.5 M4 19h16'),),
 	'over': (('poly', ((9, 18), (15, 12), (9, 6)), False),),
 	'into': (('poly', ((6, 9), (12, 15), (18, 9)), False),),
 	'out': (('poly', ((6, 15), (12, 9), (18, 15)), False),),  # step out leaves the frame: upward chevron

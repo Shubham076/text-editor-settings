@@ -28,7 +28,7 @@ class StripChipsTests(unittest.TestCase):
 		self.backend.session = next((session for session in self.backend.sessions if session.configuration.name == selected), None)
 		return items
 
-	def strip_html(self, width=1000):
+	def strip_html(self, width=1040):
 		strip = self.make_strip()
 		strip.viewport_extent.return_value = (width, 22)
 		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
@@ -129,7 +129,7 @@ class StripChipsTests(unittest.TestCase):
 	def test_tabs_that_do_not_fit_are_counted_before_the_selector_and_the_selected_tab_stays(self):
 		names = ['ps-service-number-{}'.format(index) for index in range(8)]
 		self.configure(names, names[7], running=names)
-		html = self.strip_html(width=700)
+		html = self.strip_html(width=740)
 		chips = self.chips(html)
 		self.assertEqual(chips[-1], (SELECTOR, names[7] + ' · Running'))
 		self.assertEqual(chips[-2][0], 'cfg count')
@@ -314,6 +314,25 @@ class StripChipsTests(unittest.TestCase):
 		# what the icons are blended against stays the view's own
 		self.assertEqual(self.ui.palette['background'], '#fafafa')
 
+
+	def test_a_console_and_a_terminal_have_the_way_to_the_end_of_their_output(self):
+		self.configure(['ps-backend'], 'ps-backend', running=('ps-backend',))
+		# on a console, before the button that empties it; a press shows the last of the output
+		self.panel.scroll_to_end = Mock()
+		html = self.strip_html()
+		self.assertLess(html.index('title="Stop"'), html.index('title="Scroll to the end"'))
+		self.assertLess(html.index('title="Scroll to the end"'), html.index('title="Clear console"'))
+		self.press(html, 'Scroll to the end')
+		self.panel.scroll_to_end.assert_called_once_with()
+		# a terminal has nothing to empty, and goes to its end the way it follows its output
+		self.panel.__class__ = self.terminal_class
+		self.panel.restore_follow_output = Mock()
+		self.panel.is_finished = lambda: False
+		html = self.strip_html()
+		self.assertNotIn('title="Clear console"', html)
+		self.press(html, 'Scroll to the end')
+		self.panel.restore_follow_output.assert_called_once_with()
+		self.panel.scroll_to_end.assert_called_once_with()
 
 	def test_the_environment_is_beside_the_configuration_only_when_there_are_environments(self):
 		self.configure(['ps-api-gateway'], 'ps-api-gateway')

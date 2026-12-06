@@ -182,12 +182,35 @@ class Toolbar:
 			controls += ui.tool('restart', 'Restart', partial(self.transport, 'restart'), session.is_stoppable)
 			controls += ui.tool('stop', 'Stop', partial(self.transport, 'stop'), session.is_stoppable, css='stop')
 			width += 2 * TOOL
-		if self.console():
-			# after stop, set off from the buttons that act on the program: this one only empties
-			# the output on screen. It is there on a console tab alone, the only thing it clears
-			controls += ui.separator() + ui.tool('trash', 'Clear console', self.clear_console)
+		if self.output():
+			# after stop, set off from the buttons that act on the program: these only act on the
+			# output on screen. To its end on a console and on a terminal, the two that grow
+			controls += ui.separator() + ui.tool('to-end', 'Scroll to the end', self.scroll_to_end)
 			width += TOOL + 1.5
+		if self.console():
+			# emptying is there on a console tab alone, the only thing it clears
+			controls += ui.tool('trash', 'Clear console', self.clear_console)
+			width += TOOL
 		return controls, width
+
+	def output(self):
+		"""The console or the terminal this bar is drawn under: a panel of output that grows, `None` under a dashboard"""
+		panel = self.ui.panel
+		return panel if self.console() or callable(getattr(panel, 'restore_follow_output', None)) else None
+
+	def scroll_to_end(self):
+		"""Shows the last of the output, where what is printed next comes into view as it is printed
+
+		Both panels follow their output only while they are at the end of it, so one that was
+		scrolled up to read something stays there: this is the way back.
+		"""
+		panel = self.output()
+		if not panel:
+			return
+		if self.console():
+			panel.scroll_to_end()
+		else:
+			panel.restore_follow_output()
 
 	def console(self):
 		"""The console this bar is drawn under, `None` under any other panel"""
