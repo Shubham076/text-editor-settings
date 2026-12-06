@@ -22,6 +22,7 @@ from .runner import Git, toplevel
 
 __all__ = (
     "GitInlineBlameListener",
+    "git_inline_blame_refresh",
     "git_tab_history_for_selection",
     "git_tab_history_for_file",
 )
@@ -30,6 +31,9 @@ KEY = "git_inline_blame"
 DELAY = 250                 # ms the caret rests on a line before git is asked
 ZERO = "0" * 40             # the hash git blames a line not committed yet on
 MAX_CHARS = 110
+# The Debugger's regions on the lines it writes at the end of while stopped:
+# the stopped line ("Stopped: breakpoint") and the lines with inline values.
+DEBUGGER_KEYS = ("debugger.selection", "debugger.inline_values")
 # The scope a color scheme styles the blame with; a rule for
 # "markup.inline-note" is every note beside the code at once (the Debugger's
 # inline values are "markup.inline-note.debugger.value").
@@ -105,6 +109,12 @@ def clear(view: sublime.View) -> None:
         view.erase_phantoms(KEY)
 
 
+def taken(view: sublime.View, row: int) -> bool:
+    """Whether the Debugger writes at the end of this line: the blame after
+    its note would run off the view, or read as more of its values."""
+    return any(view.rowcol(r.begin())[0] == row for key in DEBUGGER_KEYS for r in view.get_regions(key))
+
+
 def blame_line(repo: str, rel: str, line: int, contents: Optional[str]) -> Optional[str]:
     """"Author, 21/08/25, 11:28 am • the commit's subject" for `line` (from 1)."""
     args = ["blame", "--porcelain", "-L", "{0},{0}".format(line)]
@@ -134,6 +144,9 @@ def update(view: sublime.View) -> None:
         clear(view)
         return
     row = view.rowcol(view.sel()[0].b)[0]
+    if taken(view, row):
+        clear(view)
+        return
     state = (row, view.change_count())
     if shown.get(view.id()) == state:
         return
@@ -152,7 +165,7 @@ def update(view: sublime.View) -> None:
         text = blame_line(repo, rel, row + 1, contents)
         if not text or tokens.get(view.id()) != token or not view.is_valid():
             return
-        if len(view.sel()) != 1 or view.rowcol(view.sel()[0].b)[0] != row:
+        if len(view.sel()) != 1 or view.rowcol(view.sel()[0].b)[0] != row or taken(view, row):
             return
         ps = phantoms.get(view.id())
         if ps is None:
@@ -180,6 +193,16 @@ class GitInlineBlameListener(EventListener):
     def on_close(self, view: sublime.View) -> None:
         for d in (phantoms, shown, tokens):
             d.pop(view.id(), None)
+
+
+class git_inline_blame_refresh(TextCommand):
+    """The Debugger runs this when the lines it writes at the end of change
+    (it stopped, stepped, went on): the blame leaves a line it took, and
+    comes back to one it left."""
+
+    def run(self, edit) -> None:
+        shown.pop(self.view.id(), None)
+        sublime.set_timeout_async(lambda: update(self.view))
 
 
 # Git > Show History for Selection / for File

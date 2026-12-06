@@ -65,6 +65,15 @@ What nothing sets is the editor's:
 
 The fade applies only to this fallback. A colour from the scheme is drawn as the scheme has it.
 
+## Two notes on one line
+
+While the debugger is stopped, the blame keeps off the lines the Debugger writes at the end
+of: the stopped line and the lines with inline values. It is on every other line as usual, and
+back on those when the program goes on.
+
+The Debugger marks its lines with hidden regions (`debugger.selection`,
+`debugger.inline_values`) and runs the command `git_inline_blame_refresh` when they change.
+
 ## Themes in this repo
 
 The schemes in [`../color-schemes`](../color-schemes) and the two full Monokai Pro schemes in
