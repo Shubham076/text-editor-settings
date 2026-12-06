@@ -99,29 +99,58 @@ def small_link(href: str, label: str, c: Colors, m: Metrics, color: Optional[str
         href, SYSTEM, m.px(11), color or c.muted, nb(label))
 
 
+# A message's blocks, drawn: (the block's text, how it is drawn) -> its HTML.
+# A reply that streams is drawn again with every chunk, and all of it but
+# its last block is what it was a moment ago: those come from here, so a
+# long reply costs its last block and not its length.  A message that is
+# done is kept whole one level up (page_parts' cache).
+BLOCKS: Dict[tuple, str] = {}
+BLOCKS_MAX = 6000
+
+
+def block_html(key: tuple, make) -> str:
+    html = BLOCKS.get(key)
+    if html is None:
+        if len(BLOCKS) >= BLOCKS_MAX:
+            BLOCKS.clear()
+        html = BLOCKS[key] = make()
+    return html
+
+
+def code_html(body: str, c: Colors, m: Metrics) -> str:
+    lines = []
+    for line in body.rstrip("\n").split("\n"):
+        lead = len(line) - len(line.lstrip(" "))
+        lines.append("&nbsp;" * lead + escape(line.lstrip(" ")))
+    # font-family last: a quoted face drops the declarations after it.
+    return ('<div style="background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
+            'font-size: {}px; line-height: {}px; margin: {}px 0;{}">{}</div>').format(
+                c.code, c.text, m.px(6), m.px(10), m.px(4), m.px(12), m.px(18), m.px(4), m.mono, "<br>".join(lines))
+
+
 def rich(text: str, c: Colors, m: Metrics, user: bool, width: Optional[int] = None, ref: Optional[int] = None,
-         copied=None) -> str:
+         copied=None, live: bool = False) -> str:
     """A message's Markdown, as minihtml: ```fences``` as code blocks, then
     block by block headings, lists (nested, with a hanging indent so a
     wrapped item lines up under its text), task lists, quotes, rules,
     tables (aligned monospace rows) and paragraphs; inline `code`, **bold**,
     *italics* and links (clicking one opens it: Panel.navigate "link:").
     minihtml has no <pre>: code keeps its indentation with non-breaking
-    spaces."""
+    spaces.
+
+    The prose between fences is drawn a stretch at a time (what blank lines
+    set apart), each kept in BLOCKS; of a `live` message, one still being
+    streamed, the last stretch is not kept: it is another text with every
+    chunk."""
     width = width or m.W
+    look = (user, width, m.k, m.mono, c.text, c.prose, c.muted, c.code, c.link, c.border)
     out = []
-    for n, part in enumerate(text.split("```")):
+    parts = text.split("```")
+    for n, part in enumerate(parts):
+        final = live and n == len(parts) - 1
         if n % 2 == 1:
             body = part.split("\n", 1)[1] if "\n" in part else part
-            lines = []
-            for line in body.rstrip("\n").split("\n"):
-                lead = len(line) - len(line.lstrip(" "))
-                lines.append("&nbsp;" * lead + escape(line.lstrip(" ")))
-            # font-family last: a quoted face drops the declarations after it.
-            out.append('<div style="background-color: {}; color: {}; padding: {}px {}px; border-radius: {}px; '
-                       'font-size: {}px; line-height: {}px; margin: {}px 0;{}">{}</div>'.format(
-                           c.code, c.text, m.px(6), m.px(10), m.px(4), m.px(12), m.px(18), m.px(4), m.mono,
-                           "<br>".join(lines)))
+            out.append(code_html(body, c, m) if final else block_html(("code", body, look), lambda: code_html(body, c, m)))
             if ref is not None:
                 # The text of a phantom cannot be selected: a block is taken
                 # whole, to the clipboard or to the caret of the file in front.
@@ -131,7 +160,15 @@ def rich(text: str, c: Colors, m: Metrics, user: bool, width: Optional[int] = No
                          + copy_icon("code:{}:{}:copy".format(ref, k), copied == k, c, m, quiet))
                 out.append('<div style="padding-bottom: {}px;">{}</div>'.format(m.px(4), cell(width, links, "right")))
         elif part.strip():
-            out.append(md_blocks(part, c, m, user, width))
+            stretches = [x for x in re.split(r"\n[ \t]*\n", part.strip("\n")) if x.strip()]
+            for j, stretch in enumerate(stretches):
+                if final and j == len(stretches) - 1:
+                    html = md_blocks(stretch, c, m, user, width)
+                else:
+                    html = block_html(("md", stretch, look), lambda: md_blocks(stretch, c, m, user, width))
+                # What a blank line put between two blocks, a little more over a heading.
+                top = (m.px(10) if _HEAD.match(stretch.split("\n", 1)[0]) else m.px(8)) if j else 0
+                out.append('<div style="padding-top: {}px;">{}</div>'.format(top, html) if top else html)
     return "".join(out)
 
 
@@ -183,7 +220,7 @@ def md_blocks(text: str, c: Colors, m: Metrics, user: bool, width: int, size_px:
             level = len(head.group(1))
             size = {1: 16, 2: 15, 3: 14}.get(level, 13.5)
             gap[0] = False
-            out.append('<div style="{} padding-top: {}px; font-size: {}px; color: {};"><b>{}</b></div>'.format(SYSTEM, 
+            out.append('<div style="{} padding-top: {}px; font-size: {}px; color: {};"><b>{}</b></div>'.format(SYSTEM,
                 m.px(10) if out else 0, m.px(size), c.text, inline(head.group(2), c, m, user)))
         elif item:
             flush()
@@ -387,38 +424,48 @@ def agent_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
         SYSTEM, m.px(11), c.accent, m.px(2), cell(w - m.px(40), escape(msg.get("who", "claude"))), cell(m.px(40), copy, "right"))
     caret = ' <span style="color: {};">▍</span>'.format(c.accent) if msg.get("streaming") else ""
     body = '<div style="font-size: {}px; line-height: {}px; color: {};">{}{}</div>'.format(
-        m.px(13.5), m.px(21), c.prose, rich(msg["text"], c, m, False, w, ref=i if done else None, copied=msg.get("_copied")) or "&nbsp;", caret)
+        m.px(13.5), m.px(21), c.prose, rich(msg["text"], c, m, False, w, ref=i if done else None, copied=msg.get("_copied"),
+                                                    live=bool(msg.get("streaming"))) or "&nbsp;", caret)
     return '<div style="width: {}px; padding: 0 {}px;">{}{}</div>'.format(
         m.W - 2 * m.px(2), m.px(2), label, body)
 
 
 def tool_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
-    """An ACP tool call: its title, its status on the right; open, its
-    output.  A tool call carrying a diff is drawn as an edit card."""
+    """An ACP tool call, a quiet filled row: how it stands, its title, and
+    the arrow that opens its output.  Done is the usual end and stays grey;
+    only a call at work (the accent) and a failure (red) have a color.  A
+    tool call carrying a diff is drawn as an edit card."""
     if msg.get("diffs"):
         return diff_card(msg, c, m, i)
-    inner_w = m.W - 2 * m.px(12) - 2
+    inner_w = m.W - 2 * m.px(10)
     arrow = "▾" if msg.get("open") else "▸"
     if "verb" in msg:   # demo data
-        title, status, color = msg["verb"] + "  " + msg["path"], msg["result"], c.green
+        title, glyph, color, note = msg["verb"] + "  " + msg["path"], "✓", c.muted, msg["result"]
     else:
         title = msg.get("title") or msg.get("tool_kind") or "tool"
         st = msg.get("status", "pending")
-        status = {"pending": "·", "in_progress": "…", "completed": "✓", "failed": "✕ failed"}.get(st, st)
-        color = {"completed": c.green, "failed": c.red}.get(st, c.muted)
-    title = fit(title.replace("\n", " "), room(m, inner_w - right_w(m, len(status)), 4))
-    left = '<a href="tool:{}" style="color: {}; text-decoration: none;">{}</a>{}<span style="color: {};">{}</span>'.format(
-        i, c.muted, arrow, nb("  "), c.fg, nb(title))
-    right = '<span style="color: {};">{}</span>'.format(color, nb(status))
-    row = two_sides(m, inner_w, left, right, len(status))
+        glyph, color = {"pending": ("○", c.muted), "in_progress": ("◐", c.accent), "completed": ("✓", c.muted),
+                        "failed": ("✕", c.red)}.get(st, ("·", c.muted))
+        note = "failed" if st == "failed" else ""
+    gw = m.cw(12) * 3
+    right_text = (note + "  " if note else "") + arrow
+    rw = right_w(m, len(right_text))
+    title = fit(title.replace("\n", " "), room(m, inner_w - gw - rw, 1))
+    link = '<a href="tool:{}" style="color: {}; text-decoration: none;">{}</a>'
+    left = cell(gw, '<span style="color: {};">{}</span>'.format(color, glyph)) + cell(
+        inner_w - gw - rw - m.px(4), link.format(i, c.prose if note != "failed" else c.red, nb(title)))
+    right = ('<span style="color: {};">{}</span>'.format(c.red if note == "failed" else c.muted, nb(note + "  ")) if note else "") \
+        + link.format(i, c.muted, arrow)
+    row = left + cell(rw + m.px(4), right, "right")
     body = ""
     if msg.get("open"):
         text = msg.get("text") or ""
         if not text and msg.get("raw") is not None:
             import json
             text = json.dumps(msg["raw"], indent=1)[:1500]
-        body = tool_output(text or "(no output)", c, m, inner_w, failed=msg.get("status") == "failed")
-    return box(m, 7, 12, c.border, "", '<div style="color: {};">{}</div>{}'.format(c.muted, row, body),
+        body = '<div style="margin-top: {}px; border-top: 1px solid {};">{}</div>'.format(
+            m.px(6), c.card_border, tool_output(text or "(no output)", c, m, inner_w, failed=msg.get("status") == "failed"))
+    return box(m, 5, 10, "", c.chip, '<div style="color: {};">{}</div>{}'.format(c.muted, row, body),
                extra="{} font-size: {}px;".format(m.mono, m.px(12)))
 
 
@@ -623,6 +670,19 @@ def usage_text(thread: Dict) -> str:
     return "  ·  ".join(parts)
 
 
+def usage_fits(thread: Dict) -> List[str]:
+    """usage_text, and shorter ways to say it for a narrow panel: without
+    the tokens, then the share alone."""
+    full = usage_text(thread)
+    parts = full.split("  ·  ") if full else []
+    out = [full]
+    if len(parts) == 3:
+        out.append("  ·  ".join((parts[0], parts[2])))
+    if len(parts) > 1:
+        out.append(parts[0])
+    return [t for t in out if t]
+
+
 def chips(thread: Dict, c: Colors, m: Metrics) -> str:
     """Over the input box: ‹, the model and mode pickers, the context chips and
     the context's share, in rows laid out here (minihtml lets wrapped chip
@@ -657,23 +717,35 @@ def chips(thread: Dict, c: Colors, m: Metrics) -> str:
                       '<a href="open:{j}" style="color: {fg}; text-decoration: none;">{label}</a>{sp}'
                       '<a href="ctx:{j}" style="color: {fg}; text-decoration: none;">×</a></span>'.format(
                           j=j, label=nb("@ " + item["label"]), sp=nb("  "), **common), width(text)))
-    pct = usage_text(thread)
-    pw = len(pct) * size * m.k * 0.56 + m.px(8)
+    def usage_w(text: str) -> float:
+        return len(text) * size * m.k * 0.56 + m.px(8)
+    # The chips fill each row to the panel's width.  The usage goes at the
+    # right of the last row when there is room beside its chips, in the
+    # longest wording that fits; in a panel too narrow for that it has a
+    # row of its own under them.
     rows, row, used = [], [], 0.0
     for html, w in items:
-        if row and used + w > m.W - pw:
-            rows.append(row)
+        if row and used + w > m.W:
+            rows.append((row, used))
             row, used = [], 0.0
         row.append(html)
         used += w
-    rows.append(row)
+    rows.append((row, used))
+    fits = usage_fits(thread)
+    beside = next((t for t in fits if rows[-1][1] + usage_w(t) <= m.W), "")
+    below = "" if beside or not fits else next((t for t in fits if usage_w(t) <= m.W), fits[-1])
     gap = '<span style="font-size: {}px;">&nbsp;</span>'.format(m.px(6))
     out = []
-    for n, r in enumerate(rows):
+    for n, (r, _) in enumerate(rows):
         last = n == len(rows) - 1
-        right = '<span style="color: {};">{}</span>'.format(c.muted, nb(pct)) if last else ""
-        out.append('<div style="padding-bottom: {}px;">{}{}</div>'.format(
-            m.px(10) if last else m.px(9), cell(m.W - pw, gap.join(r)), cell(pw, right, "right")))
+        line = gap.join(r)
+        if last and beside:
+            pw = usage_w(beside)
+            line = cell(m.W - pw, line) + cell(pw, '<span style="color: {};">{}</span>'.format(c.muted, nb(beside)), "right")
+        out.append('<div style="padding-bottom: {}px;">{}</div>'.format(m.px(10) if last and not below else m.px(9), line))
+    if below:
+        out.append('<div style="padding-bottom: {}px; padding-left: {}px; color: {};">{}</div>'.format(
+            m.px(10), m.px(2), c.muted, nb(below)))
     return '<div style="{} font-size: {}px;">{}</div>'.format(SYSTEM, m.px(size), "".join(out))
 
 
@@ -694,11 +766,17 @@ def chat_header(title: str, agent: str, c: Colors, m: Metrics, conn: Optional[st
     nw = 2 * (13 * m.k * 0.6 + 2 * m.px(8)) + m.px(6) + m.px(12)
     right_text = "◆ " + agent + "  ●"
     rw = right_w(m, len(right_text), 13) + m.px(8)
+    # A panel too narrow for the buttons, a few letters of the name and the
+    # agent keeps the agent's dot and drops its name.
+    named = m.W - nw - rw >= m.px(70)
+    if not named:
+        rw = right_w(m, 1, 13) + m.px(8)
     name = fit(title, room(m, m.W - nw - rw - m.px(16), 0, 13))
     left = '<a href="rename" style="color: {}; text-decoration: none;">{}</a>'.format(c.text, nb(name))
     dot = {"connecting": c.on_warn, "busy": c.accent, "failed": c.red, None: c.muted}.get(conn, c.green)
-    right = '<span style="color: {};">{}</span>{}<span style="color: {};">●</span>'.format(
-        c.accent, nb("◆ " + agent), nb("  "), dot)
+    right = '<span style="color: {};">●</span>'.format(dot)
+    if named:
+        right = '<span style="color: {};">{}</span>{}{}'.format(c.accent, nb("◆ " + agent), nb("  "), right)
     return '<div style="{} font-size: {}px; color: {}; width: {}px; padding-bottom: {}px; border-bottom: 1px solid {};">{}</div>'.format(
         m.mono, m.px(13), c.muted, m.W, m.px(14), c.rule,
         cell(nw, nav) + cell(m.W - nw - rw, left) + cell(rw, right, "right"))
@@ -870,10 +948,14 @@ def page_parts(thread: Dict, agent: str, cwd: str, c: Colors, m: Metrics, cache:
     used = {}
     for i, msg in enumerate(msgs):
         held = repr(sorted(msg.items(), key=lambda kv: kv[0]))
-        key = (i, len(held), hash(held))
+        # after a tool call, a tool call sits closer: part of what it is drawn from
+        key = (i, len(held), hash(held), i > 0 and msgs[i - 1]["kind"] == "tool" and not msgs[i - 1].get("diffs"))
         html = cache.get(key)
         if html is None:
-            top = 16 if i == 0 else 14
+            # Tool calls one after another read as a group: close together.
+            run = i > 0 and msg["kind"] == "tool" and msgs[i - 1]["kind"] == "tool" \
+                and not msg.get("diffs") and not msgs[i - 1].get("diffs")
+            top = 16 if i == 0 else 4 if run else 14
             html = BODY.format('<div style="padding-top: {}px;">{}</div>'.format(m.px(top), RENDER[msg["kind"]](msg, c, m, i)))
         used[key] = html
         parts.append(html)

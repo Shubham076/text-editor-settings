@@ -143,6 +143,10 @@ class Colors:
         self.on_ctx = hexc(strong(mix(blue, (255, 255, 255) if self.dark else (0, 0, 0), 0.75), ctx, 5.5))
 
         green, red = pal["green"], pal["red"]
+        # A scheme's "greenish" is often a pure green its syntax never uses,
+        # which shouts in a muted scheme: a third of the way to the text's
+        # own color, it sits in the palette and still reads as green.
+        green = mix(fg, green, 0.35)
         self.green = hexc(strong(green, bg, 4.6))
         self.red = hexc(strong(red, bg, 4.6))
         add, rem = mix(green, bg, 0.14), mix(red, bg, 0.14)
