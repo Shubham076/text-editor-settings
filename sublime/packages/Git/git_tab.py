@@ -7,7 +7,8 @@ The Git package: rhun's Git tab in Sublime Text.
 
 The code is in core/: history.py (the tab), diff.py (the Changes tab),
 data.py (reading the repository), actions.py (what the buttons do),
-merge.py (the Merge tab), drawn.py (icons and the graph), runner.py (running git).
+merge.py (the Merge tab), blame.py (the inline blame and a file's history),
+drawn.py (icons and the graph), runner.py (running git).
 """
 import sys
 
@@ -21,6 +22,7 @@ for _name in [m for m in sys.modules if m.startswith(__package__ + ".core")]:
 from .core.history import *  # noqa: F401, F403, E402
 from .core.diff import *  # noqa: F401, F403, E402
 from .core.merge import *  # noqa: F401, F403, E402
+from .core.blame import *  # noqa: F401, F403, E402
 
 
 def plugin_loaded() -> None:

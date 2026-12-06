@@ -25,6 +25,15 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
   conflict).  Apply writes the result and stages the file once no conflict
   is left.
 
+- **Inline blame**: after the caret's line of a file, who changed it last,
+  when, and the commit's subject (`"inline_blame": false` in
+  Git.sublime-settings turns it off).
+- Right-click > **Git > Show History for Selection** / **Show History for
+  File** (also in the command palette): a History tab with the commits that
+  changed the selected lines (or the file), newest first, and under them
+  what the one clicked changed there.  The lines are the committed file's:
+  with changes not committed yet they may be a few lines off.
+
 opt+g (alt+g) opens the history, or closes it when it is open.  The Changes tab closes with it, and opens again with it showing the same changes.  Keys in the history: up/down, j/k, page up/down; tab switches History and Stashes (h, s pick one).  In the Changes tab: n/p or
 ]/[ for the next and previous block, enter to open the file at that line, r to
 read the repository again.

@@ -1,0 +1,9 @@
+[
+    {
+        "caption": "Git",
+        "children": [
+            { "caption": "Show History for Selection", "command": "git_tab_history_for_selection" },
+            { "caption": "Show History for File", "command": "git_tab_history_for_file" }
+        ]
+    }
+]

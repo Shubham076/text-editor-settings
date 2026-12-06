@@ -1,0 +1,178 @@
+"""
+In a file of a repository:
+
+- the inline blame: after the caret's line, who changed it last, when, and
+  the commit's subject, muted ("inline_blame" in Git.sublime-settings turns
+  it off);
+- the right-click menu's Git > Show History for Selection and Show History
+  for File (Context.sublime-menu): a tab with the commits that changed those
+  lines, or the file, and what each changed (diff.open_file_history).
+"""
+from __future__ import annotations
+import os
+import time
+from html import escape
+from typing import Dict, Optional, Tuple
+
+import sublime
+from sublime_plugin import EventListener, TextCommand
+
+from .runner import Git, toplevel
+
+__all__ = (
+    "GitInlineBlameListener",
+    "git_tab_history_for_selection",
+    "git_tab_history_for_file",
+)
+
+KEY = "git_inline_blame"
+DELAY = 250                 # ms the caret rests on a line before git is asked
+ZERO = "0" * 40             # the hash git blames a line not committed yet on
+MAX_CHARS = 110
+
+roots: Dict[str, Optional[str]] = {}        # a folder: its repository
+phantoms: Dict[int, sublime.PhantomSet] = {}
+shown: Dict[int, Tuple[int, int]] = {}      # a view: (line, change count) its blame is for
+tokens: Dict[int, int] = {}
+
+
+def enabled() -> bool:
+    return bool(sublime.load_settings("Git.sublime-settings").get("inline_blame", True))
+
+
+def repo_of(path: str) -> Optional[str]:
+    folder = os.path.dirname(path)
+    if folder not in roots:
+        roots[folder] = toplevel(folder)
+    return roots[folder]
+
+
+def is_file_view(view: sublime.View) -> bool:
+    s = view.settings()
+    return bool(view.file_name()) and not s.get("is_widget") and not any(
+        s.get(k) for k in ("git_tab.history", "git_tab.changes", "git_tab.panel", "git_tab.repo"))
+
+
+def clear(view: sublime.View) -> None:
+    shown.pop(view.id(), None)
+    ps = phantoms.get(view.id())
+    if ps:
+        ps.update([])
+
+
+def blame_line(repo: str, rel: str, line: int, contents: Optional[str]) -> Optional[str]:
+    """"Author, 21/08/25, 11:28 am • the commit's subject" for `line` (from 1)."""
+    args = ["blame", "--porcelain", "-L", "{0},{0}".format(line)]
+    if contents is not None:
+        args += ["--contents", "-"]
+    out = Git(repo).run(*args, "--", rel, stdin=contents)
+    lines = out.splitlines()
+    if not lines:
+        return None
+    fields = dict(l.split(" ", 1) for l in lines[1:] if " " in l and not l.startswith("\t"))
+    if lines[0].split(" ", 1)[0] == ZERO:
+        return "Not committed yet"
+    try:
+        when = time.strftime("%d/%m/%y, %I:%M %p", time.localtime(int(fields.get("author-time", "0"))))
+        when = when[:-2] + when[-2:].lower()
+    except (ValueError, OverflowError):
+        when = ""
+    text = "{}, {} • {}".format(fields.get("author", "?"), when, fields.get("summary", ""))
+    return text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 1] + "…"
+
+
+def update(view: sublime.View) -> None:
+    """Ask for the caret's line once it has rested there (async thread)."""
+    if not view.is_valid() or not is_file_view(view):
+        return
+    if not enabled() or len(view.sel()) != 1:
+        clear(view)
+        return
+    row = view.rowcol(view.sel()[0].b)[0]
+    state = (row, view.change_count())
+    if shown.get(view.id()) == state:
+        return
+    clear(view)
+    token = tokens[view.id()] = tokens.get(view.id(), 0) + 1
+
+    def work() -> None:
+        if tokens.get(view.id()) != token or not view.is_valid():
+            return
+        path = view.file_name() or ""
+        repo = repo_of(path)
+        if not repo:
+            return
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(repo))
+        contents = view.substr(sublime.Region(0, view.size())) if view.is_dirty() else None
+        text = blame_line(repo, rel, row + 1, contents)
+        if not text or tokens.get(view.id()) != token or not view.is_valid():
+            return
+        if len(view.sel()) != 1 or view.rowcol(view.sel()[0].b)[0] != row:
+            return
+        ps = phantoms.get(view.id())
+        if ps is None:
+            ps = phantoms[view.id()] = sublime.PhantomSet(view, KEY)
+        html = ('<body id="git-inline-blame" style="margin: 0; padding: 0;">'
+                '<span style="color: color(var(--foreground) alpha(0.45)); font-style: italic;">'
+                '&nbsp;&nbsp;&nbsp;&nbsp;{}</span></body>').format(escape(text).replace(" ", "&nbsp;"))
+        ps.update([sublime.Phantom(sublime.Region(view.line(view.text_point(row, 0)).end()), html,
+                                   sublime.LAYOUT_INLINE)])
+        shown[view.id()] = state
+    sublime.set_timeout_async(work, DELAY)
+
+
+class GitInlineBlameListener(EventListener):
+    def on_selection_modified_async(self, view: sublime.View) -> None:
+        update(view)
+
+    def on_activated_async(self, view: sublime.View) -> None:
+        update(view)
+
+    def on_post_save_async(self, view: sublime.View) -> None:
+        shown.pop(view.id(), None)
+        update(view)
+
+    def on_close(self, view: sublime.View) -> None:
+        for d in (phantoms, shown, tokens):
+            d.pop(view.id(), None)
+
+
+# Git > Show History for Selection / for File
+
+def _history(view: sublime.View, lines: Optional[Tuple[int, int]]) -> None:
+    from . import diff
+    window = view.window()
+    path = view.file_name()
+    repo = repo_of(path) if path else None
+    if not window or not repo:
+        sublime.status_message("Not a file of a git repository")
+        return
+    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(repo)).replace(os.sep, "/")
+    diff.open_file_history(window, repo, window.active_group(), rel, lines)
+
+
+class git_tab_history_for_selection(TextCommand):
+    """The commits that changed the selected lines (the caret's line, with
+    nothing selected), newest first, and what each changed in them."""
+
+    def run(self, edit) -> None:
+        v = self.view
+        sel = v.sel()[0] if len(v.sel()) else sublime.Region(0)
+        first = v.rowcol(sel.begin())[0]
+        last = v.rowcol(sel.end())[0]
+        if last > first and v.rowcol(sel.end())[1] == 0:
+            last -= 1       # a selection of whole lines ends at the start of the next
+        _history(v, (first + 1, last + 1))
+
+    def is_enabled(self) -> bool:
+        return is_file_view(self.view)
+
+
+class git_tab_history_for_file(TextCommand):
+    """The commits that changed this file, newest first, and what each changed."""
+
+    def run(self, edit) -> None:
+        _history(self.view, None)
+
+    def is_enabled(self) -> bool:
+        return is_file_view(self.view)

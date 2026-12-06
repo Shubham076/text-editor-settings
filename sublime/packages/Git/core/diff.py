@@ -36,6 +36,8 @@ __all__ = (
 )
 
 SETTING = "git_tab.changes"
+FILE_HISTORY = "git_tab.file_history"    # a view's setting: the tab with a file's (or some lines') history
+HISTORY_ROWS = 8                 # commits it lists at a time
 ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
@@ -221,15 +223,28 @@ def show(text: str) -> str:
     return text.rstrip("\r").expandtabs(4)
 
 
+def open_file_history(window: sublime.Window, repo: str, group: int, path: str,
+                      lines: Optional[Tuple[int, int]] = None) -> None:
+    """A tab of its own with the commits that changed `path` (or its `lines`,
+    first and last, from 1), newest first, and under them what the selected
+    one changed there."""
+    open_changes(window, repo, group, path=path, history={
+        "path": path, "lines": list(lines) if lines else None, "commits": None, "patches": {}, "paths": {}, "first": 0})
+
+
 def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[str] = None,
-                 staged: bool = False, commit: Optional[str] = None, label: Optional[str] = None) -> None:
-    """`label` names a commit that is not one of the history's (a stash: stash@{0})."""
-    view = next((v for v in window.views() if v.settings().get(SETTING)), None)
+                 staged: bool = False, commit: Optional[str] = None, label: Optional[str] = None,
+                 history: Optional[dict] = None) -> None:
+    """`label` names a commit that is not one of the history's (a stash: stash@{0}).
+    `history`: the tab for a file's history (open_file_history), apart from the Changes tab."""
+    view = next((v for v in window.views() if v.settings().get(SETTING)
+                 and bool(v.settings().get(FILE_HISTORY)) == (history is not None)), None)
     if view is None:
         window.focus_group(group)
         view = window.new_file()
         s = view.settings()
         s.set(SETTING, True)
+        s.set(FILE_HISTORY, history is not None)
         prefs = sublime.load_settings("Preferences.sublime-settings")
         pad = int(prefs.get("line_padding_top", 0) or 0) + int(prefs.get("line_padding_bottom", 0) or 0)
         for key, value in {
@@ -260,6 +275,7 @@ def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[s
     c.label = label
     c.path = path
     c.one = path is not None
+    c.history = history
     c.load(top=True)
 
 
@@ -348,6 +364,8 @@ class Changes:
         self.label: Optional[str] = None
         self.path: Optional[str] = None
         self.one = True
+        self.history: Optional[dict] = None     # a file's history (open_file_history), not the changes
+        self.side = "r"
         self.files: Optional[List[FileDiff]] = None
         self.names: List[str] = []
         self.rows: List[Optional[Row]] = []
@@ -369,7 +387,7 @@ class Changes:
 
     @property
     def read_only(self) -> bool:
-        return bool(self.commit)
+        return bool(self.commit) or self.history is not None
 
     # Reading
 
@@ -381,6 +399,9 @@ class Changes:
         be, side by side: one git status (staged, not staged, new and
         conflicted files at once) and the diff itself."""
         import threading
+        if self.history is not None:
+            self._load_history(top)
+            return
         git = Git(self.repo)
         only = [self.path] if self.one and self.path else []
         out: Dict[str, str] = {}
@@ -453,6 +474,102 @@ class Changes:
         files.sort(key=lambda f: f.path.lower())
         sublime.set_timeout(lambda: self._show(files, names, top))
 
+    def _load_history(self, top: bool) -> None:
+        """A file's history: the commits once (with -L, for some lines, git
+        gives each one's changes to those lines along with it), then what
+        the selected commit changed."""
+        git = Git(self.repo)
+        h = self.history
+        path = h["path"]
+        if h["commits"] is None:
+            common = ["log", "-n", "100", "--no-color", "--date=format:%d/%m/%y, %H:%M",
+                      "--format=\x1e%H\x1f%ad\x1f%an\x1f%s\x1d"]
+            if h["lines"]:
+                out = git.run(*common, "-L{},{}:{}".format(h["lines"][0], h["lines"][1], path))
+            else:
+                out = git.run(*common, "--follow", "--name-only", "--", path)
+            commits = []
+            for record in out.split("\x1e"):
+                head, sep, rest = record.partition("\x1d")
+                parts = head.split("\x1f")
+                if not sep or len(parts) < 4:
+                    continue
+                commits.append(tuple(parts[:4]))
+                if h["lines"]:
+                    h["patches"][parts[0]] = rest.lstrip("\n")
+                else:
+                    h["paths"][parts[0]] = rest.strip() or path     # the name the file had then
+            h["commits"] = commits
+        hashes = [c[0] for c in h["commits"]]
+        if self.commit not in hashes:
+            self.commit = hashes[0] if hashes else None
+        if not self.commit:
+            files: List[FileDiff] = []
+        elif h["lines"]:
+            files = parse_diff(h["patches"].get(self.commit, ""))
+        else:
+            files = parse_diff(git.run("show", "--format=", "--no-color", "--no-ext-diff", "-U3", "--first-parent",
+                                       "-m", self.commit, "--", h["paths"].get(self.commit, path)))
+        sublime.set_timeout(lambda: self._show(files, [path], top))
+
+    def _pick_commit(self, commit: str) -> None:
+        self.commit = commit
+        self.load()
+
+    def _page_history(self, step: int) -> None:
+        h = self.history
+        h["first"] = max(0, min(len(h["commits"]) - HISTORY_ROWS, h["first"] + step * HISTORY_ROWS))
+        self.draw()
+
+    def _history_block(self, W: int, col: Colors, ghost: bool = False) -> str:
+        """The commits of a file's history, HISTORY_ROWS at a time: version,
+        date, author and message; a click shows what that one changed.
+        `ghost`: a blank block as tall, for the "Before" side of a side by
+        side view."""
+        h = self.history
+        commits = h["commits"] or []
+        k = self.k
+        em = self.view.em_width() or CHAR
+        pad = px(3 * k)
+        if not commits:
+            return self._note("No commit changed {}.".format("these lines" if h["lines"] else "this file"), W, col)
+        hashes = [c[0] for c in commits]
+        at = hashes.index(self.commit) if self.commit in hashes else 0
+        first = max(0, min(h["first"], len(commits) - HISTORY_ROWS))
+        if not first <= at < first + HISTORY_ROWS:
+            first = max(0, min(at, len(commits) - HISTORY_ROWS))
+        h["first"] = first
+        total = max(40, int((W - px(24 * k)) / em))
+        date_w = max(len(c[1]) for c in commits) + 2
+        author_w = min(22, max(len(c[2]) for c in commits) + 2)
+        version_w = 10
+        message_w = max(10, total - version_w - date_w - author_w)
+
+        def row(cells: List[Tuple[int, str]], color: str, fn: Optional[Callable[[], None]] = None, bg: str = "",
+                title: str = "") -> str:
+            inner = "".join(cell(w * em, "&nbsp;" if ghost else '<span style="color: {};">{}</span>'.format(
+                color, nb(fit(text, w - 1)))) for w, text in cells)
+            style = "display: block; text-decoration: none; padding: {0}px 0 {0}px {1}px;{2}".format(
+                pad, px(12 * k), " background-color: {};".format(bg) if bg and not ghost else "")
+            if fn and not ghost:
+                return '<a href="{}" title="{}" style="{}">{}</a>'.format(self.href(fn), escape(title, quote=True), style, inner)
+            return '<div style="{}">{}</div>'.format(style, inner)
+
+        out = [row([(version_w, "Version"), (date_w, "Date"), (author_w, "Author"), (message_w, "Commit Message")],
+                   col.muted)]
+        if first > 0:
+            out.append(row([(total, "▲ {} newer".format(first))], col.muted, lambda: self._page_history(-1)))
+        for commit, date, author, subject in commits[first:first + HISTORY_ROWS]:
+            out.append(row([(version_w, commit[:8]), (date_w, date), (author_w, author), (message_w, subject)],
+                           col.fg, lambda commit=commit: self._pick_commit(commit),
+                           col.selected if commit == self.commit else "", subject))
+        older = len(commits) - first - HISTORY_ROWS
+        if older > 0:
+            out.append(row([(total, "▼ {} older".format(older))], col.muted, lambda: self._page_history(1)))
+        return '<div style="width: {}px; padding: {}px 0 {}px 0;{}">{}</div>'.format(
+            W - px(8 * k), px(4 * k), px(4 * k) + (1 if ghost else 0),
+            "" if ghost else " border-bottom: 1px solid {};".format(col.border), "".join(out))
+
     def _show(self, files: List[FileDiff], names: List[str], top: bool) -> None:
         if not self.view.is_valid():
             return
@@ -461,6 +578,8 @@ class Changes:
         title = os.path.basename(self.path) if self.one and self.path else "Changes"
         self.view.set_name(((self.label or "Commit " + self.commit[:8]) + ": " if self.commit else "") + title
                            if self.commit else ("Changes: " + title if self.one and self.path else "Changes"))
+        if self.history is not None:
+            self.view.set_name("History: " + title)
         # One syntax per view: one file shows in its own (Python for a .py
         # and so on), every file together as plain text; inside the Changes
         # syntax (scheme.py), which tints a + or - line and keeps the colors.
@@ -615,6 +734,8 @@ class Changes:
         deleted_lines: List[int] = []
         pills: List[tuple] = []         # (line, icons, tag): annotations at the line's right edge
         words: Dict[str, List[tuple]] = {"+": [], "-": []}    # (line, start, end): what changed in it
+        if self.history is not None:
+            blocks.setdefault(0, []).append(self._history_block(W, col))
         for fi, f in enumerate(files):
             blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
             if not f.hunks:
@@ -801,6 +922,8 @@ class Changes:
         words = {"l": {"+": [], "-": []}, "r": {"+": [], "-": []}}
         pills: List[tuple] = []         # (right side line, icons, tag)
         hunk_rows: List[int] = []
+        if self.history is not None:
+            blocks.setdefault(0, []).append(lambda W: self._history_block(W, col, ghost=self.side == "l"))
         for fi, f in enumerate(files):
             at = len(text["r"]) - 1
             blocks.setdefault(at, []).append(lambda W, f=f: self._file_header(f, W, col))
@@ -850,12 +973,18 @@ class Changes:
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         for side, view in (("l", left), ("r", right)):
             W = widths[side]
+            self.side = side
             view.run_command("git_tab_changes_replace", {"text": "\n".join(text[side]) + "\n"})
             self._assign_syntax(view)
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
             self._words(view, words[side] if self.words else {})
-            out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
+            # The changes have the icons and buttons on both sides.  A file's
+            # history has them once, on the right: its "Before" side has a
+            # bar as tall with its name alone.
+            bar = (self._toolbar(W, col, files) if side == "r" or self.history is None
+                   else self._toolbar(widths["r"], col, files, before=W))
+            out = [sublime.Phantom(sublime.Region(0), self._body(bar),
                                    sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
                 out.append(sublime.Phantom(sublime.Region(view.line(view.text_point(line, 0)).end()),
@@ -916,16 +1045,22 @@ class Changes:
         return ('<body style="margin: 0; padding: 0; background-color: transparent;' + font_css(self.view)
                 + '">{}</body>').format(inner)
 
-    def _toolbar(self, W: int, col: Colors, files: List[FileDiff]) -> str:
-        """One line whatever the width: the summary goes first, then the buttons."""
+    def _toolbar(self, W: int, col: Colors, files: List[FileDiff], before: int = 0) -> str:
+        """One line whatever the width: the summary goes first, then the buttons.
+        `before`: the bar of a side by side view's "Before" side, that wide:
+        as tall as the one `W` wide beside it, with "Before" in it and
+        nothing to click."""
         k = self.k
         em = self.view.em_width() or CHAR
         I = self.icon
-        icons = [
-            # The whole editor for the changes (the other groups folded
-            # away), or back to the layout as it was.
+        # The whole editor for the changes (the other groups folded away),
+        # or back to the layout as it was.  Not on a file's history: that
+        # tab already has the editor to itself.
+        zoom = [] if self.history is not None else [
             I("left", "Back", self.unzoom) if self.zoomed() else I("maximize", "Use the whole editor", self.zoom),
             "&nbsp;",
+        ]
+        icons = zoom + [
             I("unified", "Unified", lambda: self.set_split(False), active=not self.split),
             I("split", "Side by side", lambda: self.set_split(True), active=self.split),
             "&nbsp;",
@@ -938,12 +1073,18 @@ class Changes:
             I("down", "Next change", lambda: self.jump(1)),
             "&nbsp;",
         ]
-        icons_px = 8 * (px(ICON * k) + 2 * px(5 * k)) + 5 * em
+        icons_px = (8 if zoom else 7) * (px(ICON * k) + 2 * px(5 * k)) + (5 if zoom else 4) * em
         n = len(self.names)
         added = sum(f.added for f in files)
         deleted = sum(f.deleted for f in files)
         where = (self.label or "commit " + self.commit[:8]) if self.commit else "staged" if self.staged else "not staged"
-        if self.one and self.path in self.names:
+        if self.history is not None:
+            count = len(self.history["commits"] or [])
+            lines = self.history["lines"]
+            what = "{} commit{}, {}".format(count, "" if count == 1 else "s", "the file" if not lines
+                                           else "line {}".format(lines[0]) if lines[0] == lines[1]
+                                           else "lines {}–{}".format(*lines))
+        elif self.one and self.path in self.names:
             what = "{} of {} file{}, {}".format(self.names.index(self.path) + 1, n, "" if n == 1 else "s", where)
         else:
             what = "{} file{}, {}".format(len(files), "" if len(files) == 1 else "s", where)
@@ -966,6 +1107,15 @@ class Changes:
         right = "&nbsp;".join(self.button(l, fn, kinds.get(l, "soft")) for l, fn in labels) if show_buttons else ""
         right_w = int(buttons_px) if show_buttons else 0
         left = "".join(icons) + (summary if show_summary else "")
+        if before:
+            # What makes the other bar's height, unseen: an icon's box and (if
+            # it shows buttons) a button's, in the bar's own color.
+            W = before
+            left = ('<span style="padding: {}px {}px;">{}</span>'.format(px(3 * k), px(5 * k), self.img("blank", col.strong))
+                    + '<span style="color: {};">Before</span>'.format(col.muted))
+            right_w = px(4 * em) if show_buttons else 0
+            right = ('<span style="color: {0}; background-color: {0}; border: 1px solid {0}; padding: {1}px {2}px;">'
+                     '&nbsp;</span>').format(col.button_bg, px(3 * k), px(8 * k))
         return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};'
                 ' border-bottom: 1px solid {line};">{l}{r}</div>').format(
             w=W - px(8 * k), p=px(6 * k), pl=px(8 * k), bg=col.button_bg, line=col.border,

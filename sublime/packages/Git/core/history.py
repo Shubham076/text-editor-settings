@@ -201,7 +201,8 @@ class git_tab_toggle(WindowCommand):
         w = self.window
         history = next((v for v in w.views() if v.settings().get(HISTORY_SETTING)), None)
         if history:
-            changes = next((v for v in w.views() if v.settings().get(diff.SETTING)), None)
+            changes = next((v for v in w.views() if v.settings().get(diff.SETTING)
+                            and not v.settings().get(diff.FILE_HISTORY)), None)
             c = diff.controllers.get(changes.id()) if changes else None
             if c:
                 w.settings().set(REOPEN_KEY, {"repo": c.repo, "path": c.path if c.one else None, "staged": c.staged,

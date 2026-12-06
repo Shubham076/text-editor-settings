@@ -5,4 +5,6 @@
     { "caption": "Git: Stash Changes", "command": "git_tab_stash" },
     { "caption": "Git: Changes", "command": "git_tab_changes" },
     { "caption": "Git: Staged Changes", "command": "git_tab_changes", "args": { "staged": true } },
+    { "caption": "Git: Show History for Selection", "command": "git_tab_history_for_selection" },
+    { "caption": "Git: Show History for File", "command": "git_tab_history_for_file" },
 ]
