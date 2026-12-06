@@ -25,6 +25,9 @@ editing the installed package:
 | [ACP](ACP/README.md) | Chat panel for Agent Client Protocol agents: the thread drawn in phantoms, a real-buffer composer, native pickers. Dummy data for now. | No file types — `ctrl+\` toggles the panel |
 | [Debugger](Debugger/README.md) | `daveleroy/SublimeDebugger` carried on here with a new live UI: per-configuration consoles, inline values, run icons in the project file and test files, tasks that say when they are ready, log files. | Any adapter, currently exercised with Go, Python and Node |
 
+The font, colour and style of the text Debugger and Git write beside the code (inline values,
+inline blame) are set in one place for both: [INLINE-NOTES.md](INLINE-NOTES.md).
+
 Both overlay packages work the same way: fold the buffer, draw a `minihtml` phantom over
 it, restore selections, scroll, folds, and read-only state on the way out. Neither one
 rewrites the file behind your back.
