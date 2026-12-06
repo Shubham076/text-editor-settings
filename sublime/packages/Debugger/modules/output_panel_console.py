@@ -37,10 +37,11 @@ PROGRESS_FAILED = '✗'
 # row of pictures. A message that already starts with a mark of its own keeps that one.
 # The colour of what the debugger says that is neither an error nor a warning: `Building main.go`,
 # what an adapter reports. It was the colour of a comment, which a colour scheme makes faint on
-# purpose, and on a light one such a line was hard to read. A console cannot have a colour of its
-# own, only the ones the scheme gives its scopes, so it is the scheme's blue: readable, and still
-# not the plain text a program prints in.
-INFO_COLOR = 'blue'
+# purpose, and then the scheme's blue, which on some is darker than the text and makes these the
+# heaviest lines of the console. A console cannot have a colour of its own, only the ones the
+# scheme gives its scopes, so these lines have a scope of their own (`meta.info.debugger`): a
+# scheme with a rule for it says what they look like, and without one they are plain text.
+INFO_COLOR = 'info'
 MARKS = {'error': '✗', 'error-no-open': '✗', 'warn': '⚠', 'success': '✓'}
 MARKED = '✓✗⚠●◆◯◇⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 

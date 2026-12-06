@@ -651,6 +651,11 @@ class IntelliJToSublimeJSONConverter:
                  "background": "var(background)"
              },
              {
+                 "name": "What the debugger says in its console: starting, building, what an adapter reports",
+                 "scope": "meta.info.debugger",
+                 "foreground": "color(var(textcolor) blend(var(background) 80%))"
+             },
+             {
                  "scope": "debugger.selection",
                  "background": "var(selection_background)"
              },

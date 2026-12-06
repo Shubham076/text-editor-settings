@@ -139,6 +139,16 @@ escape_codes: list[dict[str, Any]] = [
 			(r'(?<![\w.])-?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b', 'constant.numeric.debugger'),
 		],
 	},
+	{
+		# what the debugger says itself that is neither an error nor a warning. A scope of its own
+		# and not one of the colours a program prints in, so a colour scheme can set it apart from
+		# the output without it being the scheme's blue or the faint of its comments; a scheme
+		# with no rule for it shows it as plain text
+		'color': 'info',
+		'escape': [],
+		'scope': 'meta.info.debugger',
+		'match': '​' * 11,
+	},
 ]
 
 escape_codes_by_code: dict[str | None, Any] = {}

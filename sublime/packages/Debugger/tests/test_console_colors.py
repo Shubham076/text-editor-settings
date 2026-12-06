@@ -84,12 +84,17 @@ class ConsoleColorTests(unittest.TestCase):
 		# so no other marker is read as a prefix of them
 		self.assertEqual(by_color['input']['escape'], [])
 		self.assertEqual(by_color['result']['escape'], [])
-		longest = max(len(item['match']) for item in self.ansi.escape_codes if item['color'] not in ('input', 'result'))
+		longest = max(len(item['match']) for item in self.ansi.escape_codes if item['color'] not in ('input', 'result', 'info'))
 		self.assertGreater(len(by_color['input']['match']), longest)
 		self.assertGreater(len(by_color['result']['match']), len(by_color['input']['match']))
 		# both take the plain text colour: a meta scope no colour scheme paints
 		self.assertTrue(by_color['input']['scope'].startswith('meta.'))
 		self.assertTrue(by_color['result']['scope'].startswith('meta.'))
+		# what the debugger says itself is the third: a scope of its own for a colour scheme to paint,
+		# plain text where it does not, and never one of the colours a program prints in
+		self.assertEqual(by_color['info']['escape'], [])
+		self.assertEqual(by_color['info']['scope'], 'meta.info.debugger')
+		self.assertGreater(len(by_color['info']['match']), len(by_color['result']['match']))
 		syntax = self.ansi.generate_ansi_syntax()
 		# the prompt is scoped once, by handing over to a context without the prompt rule
 		self.assertIn("      scope: meta.input.debugger comment.debugger punctuation.definition.prompt.debugger\n      set: input-body", syntax)

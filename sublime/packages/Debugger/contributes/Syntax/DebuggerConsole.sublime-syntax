@@ -6,6 +6,9 @@ name: Debugger Console
 
 contexts:
   main:
+    - match: '​​​​​​​​​​​'
+      scope: meta.info.debugger
+      push: info
     - match: '​​​​​​​​​​'
       scope: meta.result.debugger
       push: result
@@ -33,6 +36,11 @@ contexts:
     - match: '​​'
       scope: comment.debugger
       push: comment
+  info:
+    - meta_scope: meta.info.debugger
+    - match: '‌'
+      scope: meta.info.debugger
+      pop: true
   result:
     - meta_scope: meta.result.debugger
     - match: '‌'
