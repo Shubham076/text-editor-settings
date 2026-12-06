@@ -16,6 +16,9 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
   **Git: Stashes** opens it; the archive icon on CHANGES (or **Git: Stash
   Changes**) stashes everything, new files too.
 - **Git: Changes** / **Git: Staged Changes**: the Changes tab on its own.
+  In a line that replaced another, the words that changed are tinted deeper
+  than the line; the toolbar's "Ab" icon turns that on and off
+  (`"changes_word_diff"` in Git.sublime-settings).
 - A file under MERGE CONFLICTS opens the **Merge** tab: 3-way (Current |
   Result | Incoming side by side; → takes the current side, ← the incoming
   one, again to undo) or inline (Accept current / Accept incoming on each

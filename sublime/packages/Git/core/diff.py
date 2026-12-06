@@ -357,6 +357,9 @@ class Changes:
         self.width = 0
         self.ticking = False
         self.split = bool(sublime.load_settings("Git.sublime-settings").get("changes_side_by_side", False))
+        # The words that changed in a line tinted deeper than the line: the
+        # setting changes_word_diff, and the toolbar's "ab" icon.
+        self.words = bool(sublime.load_settings("Git.sublime-settings").get("changes_word_diff", True))
         self.left: Optional[sublime.View] = None
         self.left_phantoms: Optional[sublime.PhantomSet] = None
         self.syncing = False
@@ -672,7 +675,7 @@ class Changes:
         # over the syntax colors.
         v.erase_regions("git_tab_added")
         v.erase_regions("git_tab_deleted")
-        self._words(v, words)
+        self._words(v, words if self.words else {})
 
         phantoms = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)), sublime.LAYOUT_INLINE,
                                     self._navigate)]
@@ -720,6 +723,12 @@ class Changes:
         self.draw()
         if split:
             self._show_both()
+
+    def toggle_words(self) -> None:
+        self.words = not self.words
+        sublime.load_settings("Git.sublime-settings").set("changes_word_diff", self.words)
+        sublime.save_settings("Git.sublime-settings")
+        self.draw()
 
     def _show_both(self) -> None:
         if self.left and self.left.is_valid() and self.view.is_valid():
@@ -845,7 +854,7 @@ class Changes:
             self._assign_syntax(view)
             view.erase_regions("git_tab_added")
             view.erase_regions("git_tab_deleted")
-            self._words(view, words[side])
+            self._words(view, words[side] if self.words else {})
             out = [sublime.Phantom(sublime.Region(0), self._body(self._toolbar(W, col, files)),
                                    sublime.LAYOUT_INLINE, self._navigate)]
             for line, makers in blocks.items():
@@ -920,6 +929,8 @@ class Changes:
             I("unified", "Unified", lambda: self.set_split(False), active=not self.split),
             I("split", "Side by side", lambda: self.set_split(True), active=self.split),
             "&nbsp;",
+            I("words", "Highlight the words that changed", self.toggle_words, active=self.words),
+            "&nbsp;",
             I("list", "Every file", self.all_files, active=not self.one),
             I("file", "One file", self.one_file, active=self.one),
             "&nbsp;",
@@ -927,7 +938,7 @@ class Changes:
             I("down", "Next change", lambda: self.jump(1)),
             "&nbsp;",
         ]
-        icons_px = 7 * (px(ICON * k) + 2 * px(5 * k)) + 4 * em
+        icons_px = 8 * (px(ICON * k) + 2 * px(5 * k)) + 5 * em
         n = len(self.names)
         added = sum(f.added for f in files)
         deleted = sum(f.deleted for f in files)
