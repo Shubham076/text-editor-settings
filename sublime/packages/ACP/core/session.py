@@ -231,7 +231,7 @@ class Client:
         sid = thread.get("session_id")
         thread["model"] = model_id
         store.save(thread)
-        if not sid:
+        if not sid or not offered(thread, "models", model_id):
             return
         via = thread.get("model_via", "set_model")
         if via == "set_model":
@@ -243,7 +243,7 @@ class Client:
         agent = self.agent(thread.get("provider", "claude"))
         thread["mode"] = mode_id
         store.save(thread)
-        if not thread.get("session_id"):
+        if not thread.get("session_id") or not offered(thread, "modes", mode_id):
             return
         if thread.get("mode_via"):
             self._set_option(window, thread, thread["mode_via"], mode_id, "mode")
@@ -446,6 +446,12 @@ def _choices(opt: Dict) -> List[tuple]:
         else:
             out.append((c.get("value"), c.get("name") or c.get("value"), c.get("description") or ""))
     return out
+
+
+def offered(thread: Dict, what: str, key: str) -> bool:
+    """Whether the agent itself listed `key` among its models or modes: an id
+    it never offered (a placeholder of the registry) is not sent to it."""
+    return any(k == key for k, _, _ in thread.get(what) or [])
 
 
 def read_modes_models(thread: Dict, result: Dict) -> None:

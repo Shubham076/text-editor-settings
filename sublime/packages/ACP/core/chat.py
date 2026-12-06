@@ -869,29 +869,57 @@ class acp_toggle_panel(sublime_plugin.WindowCommand):
             open_panel(self.window)
 
 
+def editor_view(window: sublime.Window) -> Optional[sublime.View]:
+    """The file in front that is not the chat: the active view, or with the
+    chat focused the one shown in the first other group that has one."""
+    view = window.active_view()
+    if view and not is_chat(view):
+        return view
+    for g in range(window.num_groups()):
+        v = window.active_view_in_group(g)
+        if v and not is_chat(v):
+            return v
+    return None
+
+
+def selection_items(window: sublime.Window, view: Optional[sublime.View]) -> List[Dict]:
+    """Each selection of `view` as a context chip, or the whole file when
+    nothing is selected."""
+    if not view or is_chat(view):
+        return []
+    path = view.file_name() or ""
+    folders = window.folders()
+    rel = os.path.relpath(path, folders[0]) if path and folders and path.startswith(folders[0]) else path
+    name = os.path.basename(path) if path else (view.name() or "untitled")
+    items = []
+    for r in view.sel():
+        if r.empty():
+            continue
+        a = view.rowcol(r.begin())[0] + 1
+        b = view.rowcol(r.end() - 1)[0] + 1
+        lines = "L{}".format(a) if a == b else "L{}–{}".format(a, b)
+        items.append({"label": "{} {}".format(name, lines), "path": rel, "lines": [a, b],
+                      "text": view.substr(r)})
+    if not items:
+        items.append({"label": name, "path": rel})
+    return items
+
+
+class acp_erase(sublime_plugin.TextCommand):
+    """Takes a stretch of the composer away (an accepted @selection)."""
+
+    def run(self, edit, a: int = 0, b: int = 0) -> None:
+        self.view.erase(edit, sublime.Region(a, b))
+
+
 class acp_add_selection(sublime_plugin.WindowCommand):
     """ctrl+shift+\\: each selection of the file in front, or the whole file
     when nothing is selected, as a chip over the composer."""
 
     def run(self) -> None:
-        view = self.window.active_view()
-        if not view or is_chat(view):
-            return
-        path = view.file_name() or ""
-        folders = self.window.folders()
-        rel = os.path.relpath(path, folders[0]) if path and folders and path.startswith(folders[0]) else path
-        name = os.path.basename(path) if path else (view.name() or "untitled")
-        items = []
-        for r in view.sel():
-            if r.empty():
-                continue
-            a = view.rowcol(r.begin())[0] + 1
-            b = view.rowcol(r.end() - 1)[0] + 1
-            lines = "L{}".format(a) if a == b else "L{}–{}".format(a, b)
-            items.append({"label": "{} {}".format(name, lines), "path": rel, "lines": [a, b],
-                          "text": view.substr(r)})
+        items = selection_items(self.window, self.window.active_view())
         if not items:
-            items.append({"label": name, "path": rel})
+            return
         p = open_panel(self.window)
         p.add_context(items)
         sublime.status_message("ACP: added " + ", ".join(i["label"] for i in items))
@@ -986,7 +1014,8 @@ class acp_threads(sublime_plugin.WindowCommand):
             n = len([m for m in t["messages"] if m["kind"] in ("user", "agent")])
             items.append(sublime.QuickPanelItem(
                 t["title"], "{} · {} · {} messages".format(agent_name(t), t["model"], n),
-                "current" if i == st["current"] else t["when"],
+                "current" if i == st["current"] else
+                store.when_text(t.get("updated")) if "updated" in t else t.get("when", ""),
                 (sublime.KIND_ID_NAVIGATION, "t", "thread")))
         self.window.show_quick_panel(items, self._choose, selected_index=st["current"] + 1,
                                      placeholder="Threads")
@@ -1012,12 +1041,15 @@ class acp_pick(sublime_plugin.WindowCommand):
     def run(self, what: str = "model") -> None:
         p0 = open_panel(self.window, focus=False)
         t = p0.thread
+        # Only what the agent itself offers: the registry's placeholder ids
+        # mean nothing to it. The demo threads have no agent and keep them.
+        demo = sublime.load_settings("ACP.sublime-settings").get("demo_threads", False)
         if what == "model":
-            choices = t.get("models") or dummy.models_for(t.get("provider", "claude"))
+            choices = t.get("models") or (dummy.models_for(t.get("provider", "claude")) if demo else [])
         elif what == "effort":
             choices = t.get("efforts") or []
         else:
-            choices = t.get("modes") or [(k, k, d) for k, d in dummy.MODES]
+            choices = t.get("modes") or ([(k, k, d) for k, d in dummy.MODES] if demo else [])
         keys = [k for k, _, _ in choices]
         items = [sublime.QuickPanelItem(name, detail, "current" if k == t.get(what) else "")
                  for k, name, detail in choices]
@@ -1285,6 +1317,14 @@ class AcpListener(sublime_plugin.EventListener):
         word = view.substr(view.word(pt - 1)) if pt > 1 else ""
         if pt - len(word) - 1 >= top_of(view) and view.substr(pt - len(word) - 1) == "@" and word:
             if word == "selection":
+                # The selection of the file in front, as ctrl+shift+\ adds it;
+                # the word goes, the chip says what is attached.
+                items = selection_items(view.window(), editor_view(view.window()))
+                if items:
+                    view.run_command("acp_erase", {"a": pt - len(word) - 1, "b": pt})
+                    p.add_context(items)
+                else:
+                    sublime.status_message("ACP: no file in front to take a selection from")
                 return
             files = project_files(view.window())
             if word in files:
