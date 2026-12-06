@@ -98,6 +98,11 @@ def clear(view: sublime.View) -> None:
     ps = phantoms.get(view.id())
     if ps:
         ps.update([])
+    else:
+        # A blame drawn before the package was reloaded: `phantoms` began
+        # empty again, and the set that could take it off went with the
+        # module that drew it.
+        view.erase_phantoms(KEY)
 
 
 def blame_line(repo: str, rel: str, line: int, contents: Optional[str]) -> Optional[str]:
