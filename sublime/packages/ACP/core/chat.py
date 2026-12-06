@@ -917,7 +917,7 @@ class acp_add_selection(sublime_plugin.WindowCommand):
     when nothing is selected, as a chip over the composer."""
 
     def run(self) -> None:
-        items = selection_items(self.window, self.window.active_view())
+        items = selection_items(self.window, editor_view(self.window))
         if not items:
             return
         p = open_panel(self.window)
@@ -1490,7 +1490,7 @@ class AcpListener(sublime_plugin.EventListener):
 
 
 __all__ = [
-    "acp_toggle_panel", "acp_add_selection", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
+    "acp_toggle_panel", "acp_add_selection", "acp_erase", "acp_threads", "acp_rename_thread", "acp_toggle_threads", "acp_threads_key", "acp_new_thread", "acp_pick", "acp_browse_files",
     "acp_mcp_edit", "acp_insert_at", "acp_quit",
     "acp_send", "acp_stop", "acp_replace", "acp_guard", "acp_join", "acp_noop", "AcpListener",
 ]
