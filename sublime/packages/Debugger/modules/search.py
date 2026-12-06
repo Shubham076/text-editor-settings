@@ -88,6 +88,8 @@ COUNT = '<span style="color: var(--foreground)">{}</span>'
 
 # view id -> {'query': what was searched for, 'index': the match stepped to, 'shown': highlights are up}
 _searches: dict[int, dict[str, Any]] = {}
+# view id -> (begin, end, text) of the selection last made the text of a search
+_taken: dict[int, tuple[int, int, str]] = {}
 
 
 def target(window: sublime.Window | None, panel_name: str | None = None) -> sublime.View | None:
@@ -155,6 +157,34 @@ def report(window: sublime.Window, found: list[sublime.Region], index: int | Non
 		window.status_message(f'Debugger: match {index + 1} of {len(found)}')
 
 
+def take_selection(view: sublime.View) -> bool:
+	'''Makes what is selected in the panel the text of the search, once for a selection
+
+	The search box opens on the text of the last search, so the selection is put in its place,
+	with the match that is the selection as the one stepped to. A selection is taken once: the
+	text stays selected while the search goes on, and a search typed after it is not replaced.
+	Only a selection within one line. Returns whether it was taken.
+	'''
+	selection = view.sel()
+	if len(selection) != 1 or selection[0].empty():
+		return False
+	region = selection[0]
+	text = view.substr(region)
+	if '\n' in text or not text.strip():
+		return False
+	taken = (region.begin(), region.end(), text)
+	if _taken.get(view.id()) == taken:
+		return False
+	_taken[view.id()] = taken
+	index = None
+	for i, match in enumerate(matches(view, text)):
+		if match.begin() <= region.begin() < match.end():
+			index = i
+			break
+	_searches[view.id()] = {'query': text, 'index': index, 'shown': False}
+	return True
+
+
 def ask(window: sublime.Window, panel_name: str | None = None) -> None:
 	'''Opens the palette on the search, for the panel of `panel_name` or the one showing'''
 	args = {'panel_name': panel_name} if panel_name else {}
@@ -171,6 +201,7 @@ class DebuggerSearchCommand(sublime_plugin.WindowCommand):
 			return
 		if query is None:
 			# from a key binding: nothing asks for the text unless the palette is opened on it
+			take_selection(view)
 			ask(self.window, panel_name)
 			return
 		if not query:
@@ -233,6 +264,7 @@ class DebuggerSearchInputHandler(sublime_plugin.TextInputHandler):
 	def cancel(self):
 		if self.view.is_valid():
 			clear(self.view)
+		_taken.pop(self.view.id(), None)
 
 
 class DebuggerSearchNextCommand(sublime_plugin.WindowCommand):
@@ -242,8 +274,9 @@ class DebuggerSearchNextCommand(sublime_plugin.WindowCommand):
 		view = target(self.window)
 		if not view:
 			return
+		# what is selected in the panel is searched for, in the box, in place of the last search
 		state = _searches.get(view.id())
-		if not state or not state.get('query'):
+		if take_selection(view) or not state or not state.get('query'):
 			ask(self.window)
 			return
 		index = state.get('index')
@@ -270,3 +303,4 @@ class DebuggerSearchListener(sublime_plugin.EventListener):
 
 	def on_pre_close(self, view: sublime.View):
 		_searches.pop(view.id(), None)
+		_taken.pop(view.id(), None)

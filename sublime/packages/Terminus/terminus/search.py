@@ -25,6 +25,8 @@ COUNT = '<span style="color: var(--foreground)">{}</span>'
 
 # terminal view id -> {"query": what was searched for, "index": the match stepped to, "shown": highlights are up}
 _searches = {}
+# view id -> (begin, end, text) of the selection last made the text of a search
+_taken = {}
 
 
 def target(window, panel_name=None):
@@ -97,6 +99,34 @@ def report(window, found, index):
         window.status_message("Terminus: match {} of {}".format(index + 1, len(found)))
 
 
+def take_selection(view):
+    """Makes what is selected in the panel the text of the search, once for a selection
+
+    The search box opens on the text of the last search, so the selection is put in its place,
+    with the match that is the selection as the one stepped to. A selection is taken once: the
+    text stays selected while the search goes on, and a search typed after it is not replaced.
+    Only a selection within one line. Returns whether it was taken.
+    """
+    selection = view.sel()
+    if len(selection) != 1 or selection[0].empty():
+        return False
+    region = selection[0]
+    text = view.substr(region)
+    if "\n" in text or not text.strip():
+        return False
+    taken = (region.begin(), region.end(), text)
+    if _taken.get(view.id()) == taken:
+        return False
+    _taken[view.id()] = taken
+    index = None
+    for i, match in enumerate(matches(view, text)):
+        if match.begin() <= region.begin() < match.end():
+            index = i
+            break
+    _searches[view.id()] = {"query": text, "index": index, "shown": False}
+    return True
+
+
 def ask(window, panel_name=None):
     """Opens the palette on the search, for the terminal of `panel_name` or the one showing"""
     args = {"panel_name": panel_name} if panel_name else {}
@@ -113,6 +143,7 @@ class TerminusSearchCommand(sublime_plugin.WindowCommand):
             return
         if query is None:
             # from a key binding: nothing asks for the text unless the palette is opened on it
+            take_selection(view)
             ask(self.window, panel_name)
             return
         if not query:
@@ -175,6 +206,7 @@ class TerminusSearchInputHandler(sublime_plugin.TextInputHandler):
     def cancel(self):
         if self.view.is_valid():
             clear(self.view)
+        _taken.pop(self.view.id(), None)
 
 
 class TerminusSearchNextCommand(sublime_plugin.WindowCommand):
@@ -182,10 +214,12 @@ class TerminusSearchNextCommand(sublime_plugin.WindowCommand):
 
     def run(self, forward=False):
         view = target(self.window)
-        state = _searches.get(view.id()) if view else None
-        if not state or not state.get("query"):
-            if view:
-                ask(self.window)
+        if not view:
+            return
+        # what is selected in the terminal is searched for, in the box, in place of the last search
+        state = _searches.get(view.id())
+        if take_selection(view) or not state or not state.get("query"):
+            ask(self.window)
             return
         index = state.get("index")
         if index is not None and state.get("shown"):
@@ -207,3 +241,4 @@ class TerminusSearchListener(sublime_plugin.EventListener):
 
     def on_pre_close(self, view):
         _searches.pop(view.id(), None)
+        _taken.pop(view.id(), None)

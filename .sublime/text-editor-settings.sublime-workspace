@@ -79,20 +79,6 @@
 	},
 	"buffers":
 	[
-		{
-			"file": "/Users/shubham.dogra/Desktop/text-editor-settings/jetbrains/intellij_to_sublime_json.py",
-			"file_size": 39136,
-			"file_write_time": 134346228079877858,
-			"settings":
-			{
-				"buffer_size": 39129,
-				"encoding": "UTF-8",
-				"line_ending": "Unix"
-			},
-			"undo_stack":
-			[
-			]
-		}
 	],
 	"build_system": "",
 	"build_system_choices":
@@ -105,6 +91,10 @@
 		"last_filter": "",
 		"selected_items":
 		[
+			[
+				"UI: Select Color Scheme",
+				"UI: Select Color Scheme"
+			],
 			[
 				"",
 				"ACP: ◉ Start Session"
@@ -128,10 +118,6 @@
 			[
 				"re",
 				"Package Control: Remove Package"
-			],
-			[
-				"UI: Select Color Scheme",
-				"UI: Select Color Scheme"
 			],
 			[
 				"flow",
@@ -676,10 +662,17 @@
 	},
 	"expanded_folders":
 	[
-		"/Users/shubham.dogra/Desktop/text-editor-settings"
+		"/Users/shubham.dogra/Desktop/text-editor-settings",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/px0-settings"
 	],
 	"file_history":
 	[
+		"/Users/shubham.dogra/Desktop/text-editor-settings/sublime/packages/Git/core/blame.py",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/sublime/packages/Git/core/data.py",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/sublime/packages/Git/core/scheme.py",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/.sublime/text-editor-settings.sublime-project",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/sublime/packages/ACP/core/acp.py",
+		"/Users/shubham.dogra/Desktop/text-editor-settings/jetbrains/intellij_to_sublime_json.py",
 		"/Users/shubham.dogra/Desktop/prompt/ps-local-dev/repositories/ps-platform/libs/http-client/src/core/constants/index.ts",
 		"/Users/shubham.dogra/Desktop/prompt/ps-local-dev/repositories/ps-platform/apps/ps-api-gateway/src/index.ts",
 		"/Users/shubham.dogra/Desktop/prompt/ps-local-dev/repositories/ps-platform/apps/ps-backend/src/api/rest/agentic-plugin/installerConfig.test.ts",
@@ -801,17 +794,11 @@
 		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns/clusters/gauto-use4-s1/rabbitmq.yaml",
 		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns/clusters/gdev-usc1-s1/rabbitmq.yaml",
 		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/gauto-use4-s1/config-values.yaml",
-		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/aauto-use1-s1/config-values.yaml",
-		"/Users/shubham.dogra/Documents/dev.key",
-		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/adev-use1-s1/config-values.yaml",
-		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/adev-use1-s1/values.yaml",
-		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/aauto-use1-s1/values.yaml",
-		"/Users/shubham.dogra/Documents/docker commands",
-		"/Users/shubham.dogra/Desktop/Night_Owl.icls"
+		"/Users/shubham.dogra/Desktop/sentinelOne/k8s-deployments-dev/manifests/cns-offensive-security-engine/clusters/aauto-use1-s1/config-values.yaml"
 	],
 	"find":
 	{
-		"height": 44.0
+		"height": 47.0
 	},
 	"find_in_files":
 	{
@@ -846,119 +833,12 @@
 		{
 			"sheets":
 			[
-				{
-					"buffer": 0,
-					"file": "/Users/shubham.dogra/Desktop/text-editor-settings/jetbrains/intellij_to_sublime_json.py",
-					"selected": true,
-					"semi_transient": false,
-					"settings":
-					{
-						"buffer_size": 39129,
-						"regions":
-						{
-						},
-						"selection":
-						[
-							[
-								18335,
-								17986
-							]
-						],
-						"settings":
-						{
-							"bracket_highlighter.busy": false,
-							"bracket_highlighter.locations":
-							{
-								"close":
-								{
-								},
-								"icon":
-								{
-								},
-								"open":
-								{
-								},
-								"unmatched":
-								{
-								}
-							},
-							"bracket_highlighter.regions":
-							[
-								"bh_angle",
-								"bh_angle_center",
-								"bh_angle_open",
-								"bh_angle_close",
-								"bh_angle_content",
-								"bh_c_define",
-								"bh_c_define_center",
-								"bh_c_define_open",
-								"bh_c_define_close",
-								"bh_c_define_content",
-								"bh_curly",
-								"bh_curly_center",
-								"bh_curly_open",
-								"bh_curly_close",
-								"bh_curly_content",
-								"bh_default",
-								"bh_default_center",
-								"bh_default_open",
-								"bh_default_close",
-								"bh_default_content",
-								"bh_double_quote",
-								"bh_double_quote_center",
-								"bh_double_quote_open",
-								"bh_double_quote_close",
-								"bh_double_quote_content",
-								"bh_regex",
-								"bh_regex_center",
-								"bh_regex_open",
-								"bh_regex_close",
-								"bh_regex_content",
-								"bh_round",
-								"bh_round_center",
-								"bh_round_open",
-								"bh_round_close",
-								"bh_round_content",
-								"bh_single_quote",
-								"bh_single_quote_center",
-								"bh_single_quote_open",
-								"bh_single_quote_close",
-								"bh_single_quote_content",
-								"bh_square",
-								"bh_square_center",
-								"bh_square_open",
-								"bh_square_close",
-								"bh_square_content",
-								"bh_tag",
-								"bh_tag_center",
-								"bh_tag_open",
-								"bh_tag_close",
-								"bh_tag_content",
-								"bh_unmatched",
-								"bh_unmatched_center",
-								"bh_unmatched_open",
-								"bh_unmatched_close",
-								"bh_unmatched_content"
-							],
-							"lsp_uri": "file:///Users/shubham.dogra/Desktop/text-editor-settings/jetbrains/intellij_to_sublime_json.py",
-							"syntax": "Packages/Python/Python.sublime-syntax",
-							"tab_size": 4,
-							"translate_tabs_to_spaces": true
-						},
-						"translation.x": 0.0,
-						"translation.y": 13373.0,
-						"zoom_level": 1.0
-					},
-					"stack_index": 0,
-					"stack_multiselect": false,
-					"type": "text"
-				}
 			]
 		}
 	],
 	"incremental_find":
 	{
-		"height": 44.0
+		"height": 47.0
 	},
 	"input":
 	{
@@ -994,9 +874,23 @@
 		[
 		]
 	},
+	"output.Debugger 1":
+	{
+		"height": 653.0,
+		"history":
+		[
+		]
+	},
 	"output.Debugger Breakpoints":
 	{
 		"height": 622.0,
+		"history":
+		[
+		]
+	},
+	"output.Debugger Breakpoints 1":
+	{
+		"height": 653.0,
 		"history":
 		[
 		]
@@ -1008,9 +902,30 @@
 		[
 		]
 	},
+	"output.Debugger Callstack 1":
+	{
+		"height": 653.0,
+		"history":
+		[
+		]
+	},
 	"output.Debugger Watch":
 	{
 		"height": 622.0,
+		"history":
+		[
+		]
+	},
+	"output.Debugger Watch 1":
+	{
+		"height": 653.0,
+		"history":
+		[
+		]
+	},
+	"output.GitSavvy Command Log":
+	{
+		"height": 0.0,
 		"history":
 		[
 		]
@@ -1050,11 +965,18 @@
 		[
 		]
 	},
+	"output.mdpopups":
+	{
+		"height": 0.0,
+		"history":
+		[
+		]
+	},
 	"pinned_build_system": "",
 	"project": "text-editor-settings.sublime-project",
 	"replace":
 	{
-		"height": 84.0
+		"height": 90.0
 	},
 	"save_all_on_build": true,
 	"select_file":
@@ -1177,9 +1099,13 @@
 	"select_project":
 	{
 		"height": 505.0,
-		"last_filter": "ps-",
+		"last_filter": "",
 		"selected_items":
 		[
+			[
+				"",
+				"~/WebstormProjects/ps-agent/ps-agent.sublime-project"
+			],
 			[
 				"ps-",
 				"~/Desktop/prompt/ps-local-dev/repositories/ps-platform/ps-platform.sublime-project"
@@ -1195,10 +1121,6 @@
 			[
 				"p",
 				"~/WebstormProjects/ps-agent/ps-agent.sublime-project"
-			],
-			[
-				"",
-				"~/Desktop/sentinelOne/k8s-deployments-dev/.sublime/k8s-deployments-dev.sublime-project"
 			]
 		],
 		"width": 380.0
@@ -1215,12 +1137,13 @@
 	"selected_group": 0,
 	"settings":
 	{
+		"acp_probe": true,
 		"lsp_show_inlay_hints": false
 	},
 	"show_minimap": true,
 	"show_open_files": false,
 	"show_tabs": true,
-	"side_bar_visible": true,
+	"side_bar_visible": false,
 	"side_bar_width": 241.0,
 	"status_bar_visible": true,
 	"template_settings":
