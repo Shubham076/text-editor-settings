@@ -188,16 +188,38 @@ VIEW_SETTINGS = {
 }
 
 
+REOPEN_KEY = "git_tab.reopen"      # a window's setting: the Changes tab alt+g closed, to open again
+
+
 class git_tab_toggle(WindowCommand):
     """alt+g: the Git tab open, or closed when it is open (closing its history
-    closes its panel and puts the layout back)."""
+    closes its panel and puts the layout back).  The Changes tab goes with
+    it, and comes back with it showing what it showed."""
 
     def run(self) -> None:
-        history = next((v for v in self.window.views() if v.settings().get(HISTORY_SETTING)), None)
+        from . import diff
+        w = self.window
+        history = next((v for v in w.views() if v.settings().get(HISTORY_SETTING)), None)
         if history:
+            changes = next((v for v in w.views() if v.settings().get(diff.SETTING)), None)
+            c = diff.controllers.get(changes.id()) if changes else None
+            if c:
+                w.settings().set(REOPEN_KEY, {"repo": c.repo, "path": c.path if c.one else None, "staged": c.staged,
+                                              "commit": c.commit, "label": c.label})
+            else:
+                w.settings().erase(REOPEN_KEY)
+            if changes:
+                changes.close()
             history.close()
-        else:
-            self.window.run_command("git_tab_open_history")
+            return
+        w.run_command("git_tab_open_history")
+        saved = w.settings().get(REOPEN_KEY)
+        w.settings().erase(REOPEN_KEY)
+        c = controllers.get(w.id())
+        if saved and c and c.history.is_valid() and saved.get("repo") == c.data.repo:
+            sublime.set_timeout(lambda: c.history.is_valid() and diff.open_changes(
+                w, saved["repo"], c._left_group(), path=saved.get("path"), staged=bool(saved.get("staged")),
+                commit=saved.get("commit"), label=saved.get("label")), 50)
 
 
 class git_tab_open_history(WindowCommand):

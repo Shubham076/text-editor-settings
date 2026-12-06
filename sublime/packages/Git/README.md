@@ -25,7 +25,7 @@ changes, and a Changes tab to stage, unstage and restore files and blocks.
   conflict).  Apply writes the result and stages the file once no conflict
   is left.
 
-opt+g (alt+g) opens the history, or closes it when it is open.  Keys in the history: up/down, j/k, page up/down; tab switches History and Stashes (h, s pick one).  In the Changes tab: n/p or
+opt+g (alt+g) opens the history, or closes it when it is open.  The Changes tab closes with it, and opens again with it showing the same changes.  Keys in the history: up/down, j/k, page up/down; tab switches History and Stashes (h, s pick one).  In the Changes tab: n/p or
 ]/[ for the next and previous block, enter to open the file at that line, r to
 read the repository again.
 
