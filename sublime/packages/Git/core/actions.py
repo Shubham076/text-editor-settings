@@ -156,6 +156,19 @@ def stash_push(window: sublime.Window, repo: str) -> None:
     window.show_input_panel("Stash message:", "", done, None, None)
 
 
+def stash_paths(window: sublime.Window, repo: str, paths: List[str]) -> None:
+    """The changes to `paths` only (new files among them too) put away under a message."""
+    def done(message: str) -> None:
+        def steps(g: Git) -> str:
+            args = ["stash", "push", "--include-untracked"]
+            if message.strip():
+                args += ["-m", message.strip()]
+            g.run(*args, "--", *paths, check=True)
+            return "Stashed {} file{}".format(len(paths), "" if len(paths) == 1 else "s")
+        run(window, repo, steps)
+    window.show_input_panel("Stash message:", "", done, None, None)
+
+
 def stash(window: sublime.Window, repo: str, what: str, name: str, message: str = "") -> None:
     """Pop, apply or drop the stash `name` (stash@{n}); drop asks first."""
     if what == "drop" and not sublime.ok_cancel_dialog(

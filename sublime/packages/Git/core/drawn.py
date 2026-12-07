@@ -151,6 +151,21 @@ ICONS: Dict[str, List[tuple]] = {
     "right": path("M5 12h14 M13 18l6 -6l-6 -6"),
     "columns": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M9.5 4v16 M14.5 4v16"),
     "blank": [],
+    # Stage and unstage in the Changes tab's bar: the mark in a rounded square's outline (BOXED).
+    # Stage and unstage over a list in the Git tab: heavier and wider than the line icons (STROKES).
+    "plus_heavy": path("M12 4v16 M4 12h16"),
+    "minus_heavy": path("M4 12h16"),
+    # The Changes tab's bar: the arrows and the whole-editor toggle, longer and heavier (STROKES).
+    "up_bold": path("M12 20v-16 M5 11l7 -7l7 7"),
+    "down_bold": path("M12 4v16 M19 13l-7 7l-7 -7"),
+    "left_bold": path("M20 12h-16 M11 19l-7 -7l7 -7"),
+    "maximize_bold": path("M3.5 8v-2.5a2 2 0 0 1 2 -2h2.5 M3.5 16v2.5a2 2 0 0 0 2 2h2.5"
+                          " M16 3.5h2.5a2 2 0 0 1 2 2v2.5 M16 20.5h2.5a2 2 0 0 0 2 -2v-2.5"),
+    "plus_box": path("M12 8v8 M8 12h8"),
+    "minus_box": path("M8 12h8"),
+    "box": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"),
+    "box_check": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M8.5 12l2.5 2.5l4.5 -5"),
+    "box_some": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M8.5 12h7"),
     "unified": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M4 12h16"),
     "split": path("M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z M12 4v16"),
     "list": path("M9 6h11 M9 12h11 M9 18h11 M4 6h1 M4 12h1 M4 18h1"),
@@ -162,6 +177,9 @@ ICONS: Dict[str, List[tuple]] = {
     "copy": path("M8 10a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z M16 8v-2a2 2 0 0 0 -2 -2h-8a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h2"),
 }
 STROKE = 2.0
+STROKES = {"plus_heavy": 3.0, "minus_heavy": 3.0, "up_bold": 2.6, "down_bold": 2.6, "left_bold": 2.6,
+           "maximize_bold": 2.6}    # an icon drawn with a stroke of its own
+BOXED = {"plus_box", "minus_box"}       # an icon drawn inside a rounded square's outline
 
 
 # Rasterizing
@@ -227,9 +245,15 @@ def icon(name: str, color: str, size: int, drop: float = 0.0, scale: float = ICO
     """
     shapes = ICONS[name]
     r, g, b = hex_rgb(color)
+    boxed = name in BOXED
+    if boxed:
+        # Shown in an image 1.15 times the line icons': drawn this much
+        # smaller and lower, its middle is level with theirs.
+        # The outline is as tall as the tallest line icon drawn low (diff.LOW).
+        scale, drop = 0.807, 4.74
     unit = 24 / size
     pixel = unit / scale
-    half = STROKE / 2
+    half = STROKES.get(name, STROKE) / 2
     rows = bytearray()
     for row in range(size):
         rows.append(0)
@@ -241,7 +265,44 @@ def icon(name: str, color: str, size: int, drop: float = 0.0, scale: float = ICO
                 a = max(a, max(0.0, min(1.0, 0.5 - _distance(s, x, y, half) / pixel)))
                 if a >= 1:
                     break
+            if boxed and a < 1:
+                # The outline: a square 4 to 20, its corners rounded by 6 (a squircle, nearly).
+                qx, qy = abs(x - 12) - 2, abs(y - 12) - 2
+                d = math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - 6
+                a = max(a, max(0.0, min(1.0, 0.5 - (abs(d) - half) / pixel)))
             rows.extend((r, g, b, int(round(a * 255))))
+    return _uri(_png(size, size, bytes(rows)))
+
+
+MARKS = {"box_check": path("M7.5 12.5l3 3l6 -6.5"), "box_some": path("M7.5 12h9")}
+
+
+@lru_cache(maxsize=64)
+def check_box(name: str, color: str, ink: str, size: int, drop: float = 0.0, scale: float = ICON_SCALE) -> str:
+    """A ticked box ("box_check") or a partly ticked one ("box_some"): a
+    rounded square filled with `color`, its mark in `ink`; drawn as icon()
+    draws, as a data uri."""
+    r, g, b = hex_rgb(color)
+    ir, ig, ib = hex_rgb(ink)
+    shapes = MARKS[name]
+    unit = 24 / size
+    pixel = unit / scale
+    rows = bytearray()
+    for row in range(size):
+        rows.append(0)
+        y = ((row + 0.5) * unit - drop - 12) / scale + 12
+        for col in range(size):
+            x = ((col + 0.5) * unit - 12) / scale + 12
+            # The square: 3 to 21, its corners rounded by 3.
+            qx, qy = abs(x - 12) - 6, abs(y - 12) - 6
+            d = math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - 3
+            a = max(0.0, min(1.0, 0.5 - d / pixel))
+            m = 0.0
+            if a:
+                for sh in shapes:
+                    m = max(m, max(0.0, min(1.0, 0.5 - _distance(sh, x, y, 1.15) / pixel)))
+            rows.extend((int(round(r + (ir - r) * m)), int(round(g + (ig - g) * m)), int(round(b + (ib - b) * m)),
+                         int(round(a * 255))))
     return _uri(_png(size, size, bytes(rows)))
 
 

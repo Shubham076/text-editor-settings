@@ -25,7 +25,7 @@ import sublime
 from sublime_plugin import EventListener, TextCommand, WindowCommand
 
 from . import actions, drawn
-from .history import CHAR, DOT, LANE, LINE_W, Colors, cell, fit, lane_color, nb, px
+from .history import CHAR, DOT, LANE, LINE_W, Colors, cell, fit, hexc, lane_color, nb, px, strong
 from .runner import Git, repo_for_window
 from .scheme import diff_syntax, scheme_with_rules
 
@@ -46,6 +46,13 @@ PRIOR = "git_tab.panel_before"   # a window's setting: the panel that was open b
 ZOOM = "git_tab.zoom"            # a window's setting: its layout before a Changes tab took the whole editor
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)")
 ICON = 17.0
+# An icon beside text: nothing in a line of minihtml can be moved up or down,
+# an image stands on the text's baseline, and its drawing cannot go under its
+# own bottom edge.  So the icons are drawn as low as they can be, the lowest
+# stroke of the tallest (22 of the grid's 24) on that edge, and a little
+# smaller than the image would allow: their middle is then within a pixel of
+# the text's.  (scale, drop) for drawn.icon.
+LOW = (0.76, 12 - 11 * 0.76)
 PILL_ICON = 13.0     # in the box on a changed line: no taller than the text
 # The numbers beside a line are tinted as the line is (scheme.diff_colors).
 ADDED_GUTTER = ADDED_LINE = "added"
@@ -152,6 +159,7 @@ lefts: Dict[int, "Changes"] = {}      # the "Before" view of a side by side tab 
 heads: Dict[int, "Changes"] = {}      # the timeline of a file's history -> its tab
 bars: Dict[int, tuple] = {}           # a window -> its input panel with the icons, while it is open, and its phantoms
 shut: set = set()                     # windows where another panel (Find, a prompt) took that panel's place
+taken: set = set()                    # ...of those, where that other panel is still open: ours is back when it closes
 
 
 def pairs(lines: List[Tuple[str, str]]):
@@ -353,6 +361,7 @@ def settle_panel(w: sublime.Window, view: Optional[sublime.View]) -> None:
             w.focus_view(view)
     elif c:
         shut.discard(w.id())
+        taken.discard(w.id())
         c._draw_bar()
     elif w.id() in bars or active == lines:
         bars.pop(w.id(), None)
@@ -445,6 +454,7 @@ class Changes:
         self.names: List[str] = []
         self.rows: List[Optional[Row]] = []
         self.hunk_rows: List[int] = []
+        self.file_rows: List[int] = []          # each file's first line: its header is drawn above it
         self.links: Dict[str, Callable[[], None]] = {}
         self.phantoms = sublime.PhantomSet(view, "git_tab_changes")
         self.width = 0
@@ -708,8 +718,14 @@ class Changes:
                 self.head and self.head.is_valid() and int(self.head.viewport_extent()[0]) != self.head_width)):
             self.draw()
         elif self.files is not None and self._shown():
-            got = bars.get(self.window.id())
+            wid = self.window.id()
+            got = bars.get(wid)
             if got and int(got[0].viewport_extent()[0]) != self.bar_width:
+                self._draw_bar()
+            elif not got and wid in taken and not self.window.active_panel():
+                # The panel that took the icons' place is closed: they are back.
+                taken.discard(wid)
+                shut.discard(wid)
                 self._draw_bar()
         sublime.set_timeout(self._tick, 600)
 
@@ -746,23 +762,50 @@ class Changes:
 
     def img(self, name: str, color: str, size: float = ICON) -> str:
         s = px(size * self.k)
-        return '<img src="{}" width="{}" height="{}">'.format(drawn.icon(name, color, s * 2, 2.6), s, s)
+        return '<img src="{}" width="{}" height="{}">'.format(drawn.icon(name, color, s * 2, LOW[1], LOW[0]), s, s)
+
+    def rise(self) -> int:
+        """How far an icon's middle is above the middle of the text beside it
+        (measured: the capitals' middle is a third of the font's size above
+        the baseline).  A pressed toggle's fill is raised by as much, to be
+        around its icon."""
+        font = float(self.view.settings().get("font_size") or 12)
+        return max(0, int(round(LOW[0] * 11 / 24 * ICON * self.k - 0.333 * font)))
 
     def icon(self, name: str, title: str, fn: Callable[[], None], active: bool = False,
-             size: float = ICON, pad_v: float = 3) -> str:
+             size: float = ICON, pad_v: float = 3, color: str = "") -> str:
         col = self.col()
-        bg = " background-color: {};".format(col.active) if active else ""
-        return ('<a href="{}" title="{}" style="text-decoration: none; padding: {}px {}px; border-radius: {}px;{}">{}</a>'
-                .format(self.href(fn), escape(title), px(pad_v * self.k), px(5 * self.k), px(4 * self.k), bg,
-                        self.img(name, col.strong, size)))
+        bg = " background-color: {};".format(self.fill()) if active else ""
+        up = self.rise()
+        return ('<a href="{}" title="{}" style="text-decoration: none; padding: {}px {}px {}px {}px; border-radius: {}px;{}">{}</a>'
+                .format(self.href(fn), escape(title), px(pad_v * self.k) + up, px(5 * self.k),
+                        max(0, px(pad_v * self.k) - up), px(5 * self.k), px(4 * self.k), bg,
+                        self.img(name, color or self.ink(), size)))
+
+    def fill(self) -> str:
+        """Behind a button and a pressed toggle: the text color at a fifth over
+        the page, so that it stands out from the bar it is on."""
+        return self.tint((self.col().fg, 0.2))
+
+    def readable(self, color: str) -> str:
+        """`color` for text on the page: darkened (lightened on a dark page) until it reads at 4.6:1."""
+        return hexc(strong(drawn.hex_rgb(color), drawn.hex_rgb(self.col().bg), 4.6))
+
+    def ink(self) -> str:
+        """The icons and a button's label: the text color, darkened (lightened
+        on a dark page) until it reads at 12:1 on the page; a scheme's own
+        text color may be a gray."""
+        col = self.col()
+        return hexc(strong(drawn.hex_rgb(col.fg), drawn.hex_rgb(col.bg), 12.0))
 
     def button(self, label: str, fn: Callable[[], None], kind: str = "soft") -> str:
-        """A filled button: "soft" (neutral), "success" (pale green), "primary" (solid purple)."""
+        """A filled button: "soft" (neutral), "success" (solid green), "primary" (solid purple)."""
         col = self.col()
         bg, fg = {
-            "success": (col.success_bg, col.on_success),
+            # The scheme's green, darkened until white reads on it.
+            "success": (hexc(strong(col.base["green"], (255, 255, 255), 4.5)), "#ffffff"),
             "primary": (col.primary, col.on_primary),
-        }.get(kind, (col.soft, col.on_soft))
+        }.get(kind, (self.fill(), self.ink()))
         # The border is the fill: the button keeps the size it had with an outline.
         return ('<a href="{}" style="text-decoration: none; color: {}; background-color: {}; border: 1px solid {};'
                 ' border-radius: {}px; padding: {}px {}px;">{}</a>'.format(
@@ -811,6 +854,10 @@ class Changes:
                 if bars.get(wid) and bars[wid][2] is mark:
                     del bars[wid]
                     shut.add(wid)
+                    # Closed by hand (escape), no panel is open after it and it
+                    # stays closed; another panel in its place (a terminal,
+                    # Find) and it is back when that one closes (_tick).
+                    sublime.set_timeout(lambda: w.is_valid() and w.active_panel() and taken.add(wid), 100)
             v = w.show_input_panel("", "", None, None, closed)
             s = v.settings()
             s.set("color_scheme", self.view.settings().get("color_scheme"))
@@ -1025,11 +1072,13 @@ class Changes:
         rows: List[Optional[Row]] = [None]
         blocks: Dict[int, List[str]] = {}
         hunk_rows: List[int] = []
+        file_rows: List[int] = []
         added_lines: List[int] = []
         deleted_lines: List[int] = []
         pills: List[tuple] = []         # (line, icons, tag): annotations at the line's right edge
         words: Dict[str, List[tuple]] = {"+": [], "-": []}    # (line, start, end): what changed in it
         for fi, f in enumerate(files):
+            file_rows.append(len(lines))
             blocks.setdefault(len(lines) - 1, []).append(self._file_header(f, W, col))
             if not f.hunks:
                 blocks[len(lines) - 1].append(self._note("Binary file" if f.binary else "No changes in the text", W, col))
@@ -1082,6 +1131,7 @@ class Changes:
                 "staged" if self.staged else "changed"), W, col))
         self.rows = rows
         self.hunk_rows = hunk_rows
+        self.file_rows = file_rows
 
         # Ending in a newline: the last line's tint runs through it to the edge too.
         v.run_command("git_tab_changes_replace", {"text": "\n".join(lines) + "\n"})
@@ -1221,8 +1271,10 @@ class Changes:
         words = {"l": {"+": [], "-": []}, "r": {"+": [], "-": []}}
         pills: List[tuple] = []         # (right side line, icons, tag)
         hunk_rows: List[int] = []
+        file_rows: List[int] = []
         for fi, f in enumerate(files):
             at = len(text["r"]) - 1
+            file_rows.append(at + 1)
             blocks.setdefault(at, []).append(lambda W, f=f: self._file_header(f, W, col))
             if not f.hunks:
                 blocks[at].append(lambda W, f=f: self._note("Binary file" if f.binary else "No changes in the text", W, col))
@@ -1266,6 +1318,7 @@ class Changes:
                 "staged" if self.staged else "changed"), W, col))
         self.rows = rows["r"]
         self.hunk_rows = hunk_rows
+        self.file_rows = file_rows
 
         added_bg, deleted_bg = self.tint(ADDED_GUTTER), self.tint(DELETED_GUTTER)
         for side, view in (("l", left), ("r", right)):
@@ -1345,22 +1398,30 @@ class Changes:
         # The whole editor for the changes (the other groups folded away),
         # or back to the layout as it was.  Not on a file's history: that
         # tab already has the editor to itself.
+        # Colors say what an icon is for: the scheme's purple for the whole
+        # editor, its blue for moving between files, green and yellow for
+        # staging; the ones that only change the view are a quieter gray.
+        tones = col.icons
+        quiet = hexc(strong(drawn.hex_rgb(col.fg), drawn.hex_rgb(col.bg), 5.5))
         zoom = [] if self.history is not None else [
-            I("left", "Back", self.unzoom) if self.zoomed() else I("maximize", "Use the whole editor", self.zoom),
+            I("left_bold", "Back", self.unzoom, color=tones["purple"]) if self.zoomed()
+            else I("maximize_bold", "Use the whole editor", self.zoom, color=tones["purple"]),
             "&nbsp;",
         ]
         icons = zoom + [
-            I("unified", "Unified", lambda: self.set_split(False), active=not self.split),
-            I("split", "Side by side", lambda: self.set_split(True), active=self.split),
+            I("unified", "Unified", lambda: self.set_split(False), active=not self.split, color=quiet),
+            I("split", "Side by side", lambda: self.set_split(True), active=self.split, color=quiet),
             "&nbsp;",
         ] + [
-            I("words", "Highlight the words that changed", self.toggle_words, active=self.words),
+            I("words", "Highlight the words that changed", self.toggle_words, active=self.words, color=quiet),
             "&nbsp;",
-            I("list", "Every file", self.all_files, active=not self.one),
-            I("file", "One file", self.one_file, active=self.one),
+            I("list", "Every file", self.all_files, active=not self.one, color=quiet),
+            I("file", "One file", self.one_file, active=self.one, color=quiet),
             "&nbsp;",
-            I("up", "Previous change", lambda: self.jump(-1)),
-            I("down", "Next change", lambda: self.jump(1)),
+            I("up_bold", *(("Previous change", lambda: self.jump(-1)) if self.history is not None
+                      else ("Previous file", lambda: self.jump_file(-1))), color=tones["blue"]),
+            I("down_bold", *(("Next change", lambda: self.jump(1)) if self.history is not None
+                        else ("Next file", lambda: self.jump_file(1))), color=tones["blue"]),
             "&nbsp;",
         ]
         if self.history is not None and not self.paneled():
@@ -1383,29 +1444,37 @@ class Changes:
             what = "{} file{}, {}".format(len(files), "" if len(files) == 1 else "s", where)
         stats = "+{} −{}".format(added, deleted)
         summary = ('<span style="color: {};">{}</span>&nbsp;&nbsp;<span style="color: {};">+{}</span>'
-                   '&nbsp;<span style="color: {};">−{}</span>').format(col.muted, nb(what), self.green(), added,
+                   '&nbsp;<span style="color: {};">−{}</span>').format(self.readable(tones["blue"]), nb(what), self.green(), added,
                                                                       self.red(), deleted)
         summary_px = (len(what) + 2 + len(stats)) * em
-        labels = []
+        # One file shown: the plus stages that file (the minus takes it out of
+        # what is staged).  Every file: all of them.  Commit is the Git tab's,
+        # beside the list of files.
         if not self.read_only and files:
-            labels.append(("Unstage All", lambda: actions.unstage_all(self.window, self.repo)) if self.staged
-                          else ("Stage All", lambda: actions.stage_all(self.window, self.repo)))
-        if not self.read_only:
-            labels.append(("Commit", lambda: actions.commit(self.window, self.repo)))
-        buttons_px = sum((len(l) + 1) * em + 2 * px(8 * k) + 2 for l, _ in labels)
+            paths = [f.path for f in files]
+            if self.staged:
+                icons += [I("minus_box", "Unstage the file", lambda: actions.unstage(self.window, self.repo, paths),
+                            color=tones["yellow"], size=ICON * 1.15) if self.one
+                          else I("minus_box", "Unstage all", lambda: actions.unstage_all(self.window, self.repo),
+                                 color=tones["yellow"], size=ICON * 1.15), "&nbsp;"]
+            else:
+                icons += [I("plus_box", "Stage the file", lambda: actions.stage(self.window, self.repo, paths),
+                            color=tones["green"], size=ICON * 1.15) if self.one
+                          else I("plus_box", "Stage all", lambda: actions.stage_all(self.window, self.repo),
+                                 color=tones["green"], size=ICON * 1.15), "&nbsp;"]
+            icons_px += px(ICON * 1.15 * k) + 2 * px(5 * k) + em
         room = W - px(24 * k)
-        show_summary = icons_px + summary_px + buttons_px <= room
-        show_buttons = icons_px + buttons_px <= room
-        kinds = {"Commit": "primary"}
-        right = "&nbsp;".join(self.button(l, fn, kinds.get(l, "soft")) for l, fn in labels) if show_buttons else ""
-        right_w = int(buttons_px) if show_buttons else 0
+        show_summary = icons_px + summary_px <= room
         left = "".join(icons) + (summary if show_summary else "")
-        return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px;{edge}">{l}{r}</div>').format(
-            w=W - px(8 * k), p=px((3 if slim else 6) * k), pl=px(8 * k),
+        # The line's own middle is under the bar's: less room above it than below.
+        lift = px(1.5 * k)
+        return ('<div style="width: {w}px; padding: {pt}px 0 {pb}px {pl}px;{edge}">{l}{r}</div>').format(
+            w=W - px(8 * k), pt=max(0, px((3 if slim else 6) * k) - lift), pb=px((3 if slim else 6) * k) + lift + 1,
+            pl=px(8 * k),
             # The panel is the theme's, darker than the page: the page's color under the icons.
             edge=" background-color: {}; border-radius: {}px;".format(col.bg, px(4 * k)) if slim
             else " background-color: {}; border-bottom: 1px solid {};".format(col.button_bg, col.border),
-            l=cell(W - right_w - px(20 * k), left), r=cell(right_w, right, "right") if right_w else "")
+            l=cell(W - px(20 * k), left), r="")
 
     # The whole editor: the layout's lines moved so that this tab's group
     # covers the window (both sides of a side by side view are in it), the
@@ -1468,7 +1537,7 @@ class Changes:
         return ('<div style="width: {w}px; padding: {p}px 0 {p}px {pl}px; background-color: {bg};">{l}{r}</div>').format(
             w=W - px(8 * k), p=px(5 * k), pl=px(8 * k), bg=self.col().file_header,
             l=cell(W - stats_w - px(16 * k), '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(
-                col.fg, nb(fit(name, room)), "".join(icons))),
+                col.name, nb(fit(name, room)), "".join(icons))),
             r=cell(stats_w, stats, "right"))
 
     def _hunk_icons(self, f: FileDiff, h: Hunk) -> List[str]:
@@ -1583,6 +1652,31 @@ class Changes:
             return
         if target is not None:
             v.set_viewport_position((0, max(0, target - margin)), True)
+
+    def jump_file(self, step: int) -> None:
+        """The toolbar's arrows: the next file, or the one before.  One file
+        shown: the diff becomes that file's.  Every file: its header comes
+        to the top."""
+        v = self.view
+        if self.one:
+            if self.names and self.path in self.names:
+                i = self.names.index(self.path) + step
+                if 0 <= i < len(self.names):
+                    self.path = self.names[i]
+                    self.load(top=True)
+            return
+        if not self.file_rows:
+            return
+        top = v.viewport_position()[1]
+        # The file's header and its first block's are drawn above the line.
+        margin = (v.line_height() or 20) * 4.5
+        ys = [max(0, v.text_to_layout(v.text_point(r, 0))[1] - margin) for r in self.file_rows]
+        if step > 0:
+            target = next((y for y in ys if y > top + 2), None)
+        else:
+            target = next((y for y in reversed(ys) if y < top - 2), None)
+        if target is not None:
+            v.set_viewport_position((0, target), True)
 
     def restore_file(self, f: FileDiff) -> None:
         if f.untracked:

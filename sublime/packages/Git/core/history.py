@@ -585,6 +585,9 @@ class Controller:
         self.links: Dict[str, callable] = {}
         self.drawing = False
         self.panel_fill = 0
+        # The files ticked in the panel's two lists: a list's icons are for
+        # them, or for every file when none is ticked.
+        self.ticked: Dict[str, set] = {"staged": set(), "changes": set()}
 
     def _rows(self, data: Data) -> List[Commit]:
         if self.mode == "stashes":
@@ -1097,6 +1100,36 @@ class Controller:
     def _discard_all(self) -> None:
         actions.discard_all(self.window, self.data.repo)
 
+    def _tick(self, key: str, paths: List[str]) -> None:
+        """A file's box: `paths` is that file.  A list's box: every file of
+        it, ticked unless they all are already."""
+        have = self.ticked[key]
+        if all(p in have for p in paths):
+            have.difference_update(paths)
+        else:
+            have.update(paths)
+        self.draw_panel()
+
+    def _section_icons(self, key: str, files: List[Tuple[str, str]]) -> List[tuple]:
+        """A list's icons.  Nothing ticked: they are for every file, as the
+        list's title says.  Some ticked: for those."""
+        w, repo = self.window, self.data.repo
+        picked = [(l, p) for l, p in files if p in self.ticked[key]]
+        if not picked:
+            if key == "staged":
+                return [("minus", "Unstage all", self._unstage_all)]
+            return [("stash", "Stash all changes", lambda: actions.stash_push(w, repo)),
+                    ("discard", "Discard all", self._discard_all),
+                    ("plus", "Stage all", self._stage_all)]
+        paths = [p for _, p in picked]
+        what = "the ticked file" if len(paths) == 1 else "the {} ticked files".format(len(paths))
+        if key == "staged":
+            return [("minus", "Unstage " + what, lambda: actions.unstage(w, repo, paths))]
+        return [("stash", "Stash " + what, lambda: actions.stash_paths(w, repo, paths)),
+                ("discard", "Discard " + what, lambda: actions.discard(
+                    w, repo, [p for l, p in picked if l != "U"], [p for l, p in picked if l == "U"])),
+                ("plus", "Stage " + what, lambda: actions.stage(w, repo, paths))]
+
     def _left_group(self) -> int:
         return self.window.get_view_index(self.history)[0]
 
@@ -1221,23 +1254,48 @@ class Controller:
         for title, files, header_icons in (
             ("MERGE CONFLICTS", conflicts, [("plus", "Mark all resolved (stage them)",
                                              lambda: actions.stage(self.window, self.data.repo, [p for _, p in conflicts]))]),
-            ("STAGED CHANGES", self.data.staged, [("minus", "Unstage all", self._unstage_all)]),
-            ("CHANGES", changes, [("stash", "Stash all changes", lambda: actions.stash_push(self.window, self.data.repo)),
-                                  ("discard", "Discard all", self._discard_all),
-                                  ("plus", "Stage all", self._stage_all)]),
+            ("STAGED CHANGES", self.data.staged, None),
+            ("CHANGES", changes, None),
         ):
+            key = {"STAGED CHANGES": "staged", "CHANGES": "changes"}.get(title)
+            if key:
+                # A file that left the list (staged, committed) is ticked no more.
+                self.ticked[key] &= {p for _, p in files}
             if not files:
                 continue
+            ticked = self.ticked[key] if key else set()
+            if key:
+                header_icons = self._section_icons(key, files)
+            box_w = px(22 * k)
+            box = px(ICON * k * 1.2)
+
+            def tick_box(state: str, tip: str, paths: List[str], key=key) -> str:
+                return cell(box_w, '<a href="{}" title="{}" style="text-decoration: none;">{}</a>'.format(
+                    self.href(lambda: self._tick(key, paths)), tip,
+                    # Ticked: filled with the accent, the mark in the page's color.
+                    self.img("box", self.col.muted, ICON * k * 1.2) if state == "box"
+                    else '<img src="{}" width="{}" height="{}">'.format(
+                        drawn.check_box(state, self.col.primary, self.col.bg, box * 2, 2.6), box, box)))
             gap = 24 * k - lh / 2 if first else 33 * k - ROW * k / 2 - lh / 2
             first = False
             icons = self.hspace(14 * k).join(
                 '<a href="{}" title="{}" style="text-decoration: none;">{}</a>'.format(
-                    self.href(fn), t, self.img(n, self.col.strong, ICON * k * 1.1))
+                    self.href(fn), t, self.img(HEADER_ICONS.get(n, (n, ""))[0],
+                                               self.col.icons.get(HEADER_ICONS.get(n, (n, ""))[1], self.col.strong),
+                                               ICON * k * 1.1))
                 for n, t, fn in header_icons)
             icons_w = px(len(header_icons) * ICON * k * 1.1 + (len(header_icons) - 1) * 14 * k + 10 * k)
             count = '<span style="background-color: {}; color: {}; border-radius: {}px; padding: 0 {}px;">{}</span>'.format(
-                self.col.count, self.col.fg, px(7 * k), px(4 * k), len(files))
-            header = (cell(cw - icons_w, '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(self.col.muted, title, count))
+                self.col.count, self.col.fg, px(7 * k), px(4 * k),
+                nb("{} of {}".format(len(ticked), len(files))) if ticked else len(files))
+            head_box = ""
+            if key:
+                state = "box" if not ticked else "box_check" if len(ticked) == len(files) else "box_some"
+                head_box = tick_box(state, "Untick every file" if state == "box_check" else "Tick every file",
+                                    [p for _, p in files])
+            header = (head_box
+                      + cell(cw - icons_w - (box_w if key else 0),
+                             '<span style="color: {};">{}</span>&nbsp;&nbsp;{}'.format(self.col.muted, title, count))
                       + cell(icons_w, icons, "right"))
             place(header, 0, gap)
             for i, (letter, path) in enumerate(files):
@@ -1245,12 +1303,14 @@ class Controller:
                          else self.col.red if letter in "DC" else self.col.green)
                 staged = title == "STAGED CHANGES"
                 em = self.history.em_width() or CHAR
-                room = int((cw - 18.5 * k) / em) - 1
-                row = (cell(px(18.5 * k) * 1.0, '<span style="color: {};">{}</span>'.format(color, letter))
+                room = int((cw - 18.5 * k - (box_w if key else 0)) / em) - 1
+                row = ((tick_box("box_check" if path in ticked else "box",
+                                 "Untick" if path in ticked else "Tick", [path]) if key else "")
+                       + cell(px(18.5 * k) * 1.0, '<span style="color: {};">{}</span>'.format(color, letter))
                        + '<a href="{}" title="{}" style="text-decoration: none; color: {};">{}</a>'.format(
                            self.href((lambda p=path: self._open_merge(p)) if title == "MERGE CONFLICTS"
                                      else (lambda p=path, st=staged: self._open_changes(p, st))), escape(path, quote=True),
-                           self.col.fg, nb(cut_path(path, room))))
+                           self.col.name, nb(cut_path(path, room))))
                 out.append(self.gap_px(over_prev + (6 * k if i == 0 else 0)))
                 over_prev = 0
                 out.append(self.file_row(row))
@@ -1348,7 +1408,7 @@ class Controller:
             name_room = int((cw - 18.5 * k - stat_w) / em) - 1
             row = (cell(px(18.5 * k), '<span style="color: {};">{}</span>'.format(color, status))
                    + cell(cw - px(18.5 * k) - stat_w, '<a href="{}" style="text-decoration: none; color: {};">{}</a>'.format(
-                       self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p, label)), self.col.fg,
+                       self.href(lambda p=path, h=c.hash: self._open_commit_file(h, p, label)), self.col.name,
                        escape(fit(path, name_room))))
                    + cell(stat_w, '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
                        self.col.green, a, self.col.red, d), "right"))
@@ -1399,6 +1459,11 @@ class Controller:
         return "".join(out)
 
 
+# A list's icons in the panel: how each is drawn, and in which of the scheme's colors.
+HEADER_ICONS = {"plus": ("plus_heavy", "green"), "minus": ("minus_heavy", "yellow"),
+                "stash": ("stash", "blue"), "discard": ("discard", "red")}
+
+
 class Colors:
     """The panel's and the graph's colors, from the editor's color scheme."""
 
@@ -1437,6 +1502,16 @@ class Colors:
         self.yellow = hexc(strong(self.base["yellow"], bg, 4.6))
         self.blue = hexc(strong(self.base["blue"], bg, 4.6))
         self.untracked = hexc(strong(mixc(self.base["green"], self.base["yellow"], 0.5), bg, 4.6))
+        # File names: a shade softer than the text, the scheme's brownish
+        # (its rule for region.brownish) when it has one.
+        soft = (view.style_for_scope("region.brownish").get("foreground") or "")[:7].lower()
+        self.name = hexc(strong(drawn.hex_rgb(soft), bg, 4.6)) if soft and soft != hexc(fg).lower() else self.fg
+        # Icons that say what they do by their color: the scheme's own named
+        # colors (greenish, bluish, ...), as they are but for one too pale
+        # to make out on the page (3:1: a mark, not text).
+        named = {"green": "greenish", "red": "redish", "yellow": "yellowish", "blue": "bluish", "purple": "purplish"}
+        self.icons = {k: hexc(strong(drawn.hex_rgb((style.get(n) or "")[:7] or hexc(self.base.get(k, accent))), bg, 3.0))
+                      for k, n in named.items()}
         # Icons and button labels: the text color, darkened (or lightened on a
         # dark page) until it reads at 7:1 on the page.
         self.strong = hexc(strong(fg, bg, 7.0))
