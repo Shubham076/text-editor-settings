@@ -12,6 +12,9 @@ from typing import Optional
 import sublime
 
 FOLDER = "Generated"
+# A copy's extension: a color scheme Sublime loads but does not list among
+# the schemes to choose from (nor finds by the user's scheme's own name).
+COPY = ".hidden-color-scheme"
 # Each tint: (scope, the scheme color it is made of, its strength).  The
 # colors are the scheme's own (history.theme_palette); diff.py and merge.py
 # paint the phantoms next to these lines with the same mix.
@@ -151,9 +154,17 @@ def rules(view: sublime.View) -> list:
 
 
 def _resource(name: str) -> Optional[str]:
+    # Never a copy this package or another made (Packages/User/<package>/Generated):
+    # a copy of a copy, were one of those chosen as the scheme.
+    if "/Generated/" in name:
+        name = os.path.basename(name)
+        for prefix in ("History-",):
+            while name.startswith(prefix):
+                name = name[len(prefix):]
+        name = os.path.splitext(name)[0] + ".sublime-color-scheme"
     if name.startswith("Packages/"):
         return name
-    found = sublime.find_resources(os.path.basename(name))
+    found = [r for r in sublime.find_resources(os.path.basename(name)) if "/Generated/" not in r]
     return found[0] if found else None
 
 
@@ -208,7 +219,9 @@ def refresh_theme(window: Optional[sublime.Window] = None) -> None:
         if c and c.history.is_valid():
             c.retheme()
         for v in w.views():
-            if v.settings().get("git_tab.base_scheme") in (None, base):
+            was = v.settings().get("git_tab.base_scheme")
+            # Up to date: made for this scheme, and showing that copy.
+            if was is None or (was == base and shows_copy(v, base)):
                 continue
             changes = diff.controllers.get(v.id())
             if changes:
@@ -228,11 +241,63 @@ def apply_scheme(view: sublime.View, then=None) -> None:
         if not view.is_valid():
             return
         path = scheme_with_rules(view)
-        if path:
-            view.settings().set("color_scheme", path)
-        if then:
+
+        def shown() -> None:
+            if then:
+                then()
+            sublime.set_timeout(lambda: settle(path), 600)
+        use_scheme(view, path, shown)
+
+    def settle(path) -> None:
+        # Sublime may not have had the new scheme loaded when the copy was
+        # made: its colors were then the old scheme's (a dark tint on a light
+        # page).  Made again now that the view shows the copy, it is the same
+        # file unless that happened; then it is written anew and drawn again.
+        if not view.is_valid() or not path or view.settings().get("color_scheme") != path:
+            return
+        before = _copy_text(path)
+        if scheme_with_rules(view) == path and _copy_text(path) != before and then:
             then()
     sublime.set_timeout(later, 150)
+
+
+def use_scheme(view: sublime.View, path: Optional[str], then=None, tries: int = 40) -> None:
+    """Show `view` in the scheme copy `path` (None: nothing to set), then
+    `then`.  A copy only just written is not one of Sublime's resources yet:
+    setting it then is an error ("Unable to find ...") and the view is left
+    in the scheme it had (or, silently, in the user's scheme of that name,
+    which has no tints).  So it is set once Sublime lists it: reading the
+    file is no test, Sublime reads it from the disk before it knows of it."""
+    if not view.is_valid():
+        return
+    if path:
+        if path not in sublime.find_resources(os.path.basename(path)) and tries > 0:
+            sublime.set_timeout(lambda: use_scheme(view, path, then, tries - 1), 100)
+            return
+        view.settings().set("color_scheme", path)
+    if then:
+        then()
+
+
+def shows_copy(view: sublime.View, base: str) -> bool:
+    """Whether a Git view shows a copy of the scheme `base` (or `base`
+    itself, which has no copy: a .tmTheme)."""
+    shown = view.settings().get("color_scheme") or ""
+    if not shown.startswith("Packages/User/Git/" + FOLDER + "/"):
+        return True
+    name = os.path.splitext(os.path.basename(shown))[0]
+    stem = os.path.splitext(os.path.basename(base))[0]
+    return shown.endswith(COPY) and name in (stem, "History-" + stem)
+
+
+def _copy_text(resource: str) -> str:
+    """What a scheme copy (Packages/User/Git/Generated/...) holds on disk."""
+    path = os.path.join(os.path.dirname(sublime.packages_path()), *resource.split("/"))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
 
 
 def scheme_with_rules(view: sublime.View) -> Optional[str]:
@@ -254,7 +319,7 @@ def scheme_with_rules(view: sublime.View) -> Optional[str]:
     base_rules = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("git.tab.")]
     words = word_rules(view, base_rules)
     data["rules"] = base_rules + rules(view) + words
-    name = os.path.basename(res)
+    name = os.path.splitext(os.path.basename(res))[0] + COPY
     if view.settings().get("git_tab.history") or view.settings().get("git_tab.history_head"):
         # The history (and a file's history's timeline): its selected row is the caret's line, highlighted
         # across the whole width in the row tint (phantoms leave gaps that

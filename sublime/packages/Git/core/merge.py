@@ -29,7 +29,7 @@ from sublime_plugin import EventListener, WindowCommand
 from . import actions, drawn
 from .history import CHAR, Colors, cell, fit, font_css, hide_minimap, nb, px
 from .runner import Git, repo_for_window
-from .scheme import diff_syntax, scheme_with_rules
+from .scheme import diff_syntax, scheme_with_rules, use_scheme
 
 __all__ = (
     "git_tab_merge",
@@ -155,9 +155,7 @@ def setup(view: sublime.View, repo: str, path: str, pad: int, ready: Optional[Ca
         "auto_complete": False, "draw_minimap_border": False, "git_tab.repo": repo, "repl": True,
     }.items():
         s.set(key, value)
-    scheme = scheme_with_rules(view)
-    if scheme:
-        s.set("color_scheme", scheme)
+    use_scheme(view, scheme_with_rules(view))
     # The file's syntax inside the Changes one (scheme.py): its tints are
     # the scheme's, so the syntax keeps its colors under them.
     syntax_path = diff_syntax(sublime.find_syntax_for_file(path))

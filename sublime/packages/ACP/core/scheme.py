@@ -31,10 +31,34 @@ def current_base(window: Optional[sublime.Window]) -> str:
 
 
 def _resource(name: str) -> Optional[str]:
+    # Never a copy this package or another made (Packages/User/<package>/Generated):
+    # a copy of a copy, were one of those chosen as the scheme.
+    if "/Generated/" in name:
+        name = os.path.basename(name)
+        for prefix in ("History-",):
+            while name.startswith(prefix):
+                name = name[len(prefix):]
+        name = os.path.splitext(name)[0] + ".sublime-color-scheme"
     if name.startswith("Packages/"):
         return name
-    found = sublime.find_resources(os.path.basename(name))
+    found = [r for r in sublime.find_resources(os.path.basename(name)) if "/Generated/" not in r]
     return found[0] if found else None
+
+
+def use(view: sublime.View, path: Optional[str], then=None, tries: int = 40) -> None:
+    """Show `view` in the copy `path` (None: nothing to set), then `then`.
+    A copy only just written is not one of Sublime's resources yet, and
+    setting it then is an error ("Unable to find ..."): it is set once
+    Sublime lists it."""
+    if not view.is_valid():
+        return
+    if path:
+        if path not in sublime.find_resources(os.path.basename(path)) and tries > 0:
+            sublime.set_timeout(lambda: use(view, path, then, tries - 1), 100)
+            return
+        view.settings().set("color_scheme", path)
+    if then:
+        then()
 
 
 def write_copy(base: str, input_bg: str) -> Optional[str]:
@@ -53,7 +77,8 @@ def write_copy(base: str, input_bg: str) -> Optional[str]:
         return None
     data["rules"] = [r for r in data.get("rules", []) if not str(r.get("scope", "")).startswith("meta.acp.")]
     data["rules"].append({"name": "ACP composer", "scope": "meta.acp.composer", "background": input_bg})
-    name = os.path.basename(res)
+    # Hidden: Sublime loads it but does not list it among the schemes to choose from.
+    name = os.path.splitext(os.path.basename(res))[0] + ".hidden-color-scheme"
     folder = os.path.join(sublime.packages_path(), FOLDER)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)

@@ -298,9 +298,7 @@ class Panel:
             if not self.view.is_valid():
                 return
             path = scheme.write_copy(base, Colors(self.view).input_bg)
-            if path:
-                s.set("color_scheme", path)
-            sublime.set_timeout(lambda: self.draw(scroll), 50)
+            scheme.use(self.view, path, lambda: sublime.set_timeout(lambda: self.draw(scroll), 50))
         sublime.set_timeout(later, 150)
 
     def place_hint(self) -> None:

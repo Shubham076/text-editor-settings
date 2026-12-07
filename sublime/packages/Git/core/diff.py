@@ -27,7 +27,7 @@ from sublime_plugin import EventListener, TextCommand, WindowCommand
 from . import actions, drawn
 from .history import CHAR, DOT, LANE, LINE_W, Colors, cell, fit, hexc, lane_color, nb, px, strong
 from .runner import Git, repo_for_window
-from .scheme import diff_syntax, scheme_with_rules
+from .scheme import diff_syntax, scheme_with_rules, use_scheme
 
 __all__ = (
     "git_tab_changes",
@@ -158,6 +158,7 @@ controllers: Dict[int, "Changes"] = {}
 lefts: Dict[int, "Changes"] = {}      # the "Before" view of a side by side tab -> its tab
 heads: Dict[int, "Changes"] = {}      # the timeline of a file's history -> its tab
 bars: Dict[int, tuple] = {}           # a window -> its input panel with the icons, while it is open, and its phantoms
+BAR_OPEN = "git_tab.bar_open"         # a window's setting: its input panel is the one with the icons
 shut: set = set()                     # windows where another panel (Find, a prompt) took that panel's place
 taken: set = set()                    # ...of those, where that other panel is still open: ours is back when it closes
 
@@ -273,9 +274,7 @@ def open_changes(window: sublime.Window, repo: str, group: int, path: Optional[s
             "repl": True,
         }.items():
             s.set(key, value)
-        scheme = scheme_with_rules(view)
-        if scheme:
-            s.set("color_scheme", scheme)
+        use_scheme(view, scheme_with_rules(view))
         view.set_scratch(True)
         view.set_read_only(True)
         controllers[view.id()] = Changes(window, view)
@@ -365,6 +364,7 @@ def settle_panel(w: sublime.Window, view: Optional[sublime.View]) -> None:
         c._draw_bar()
     elif w.id() in bars or active == lines:
         bars.pop(w.id(), None)
+        w.settings().erase(BAR_OPEN)
         before = w.settings().get(PRIOR)
         w.settings().erase(PRIOR)
         if before:
@@ -843,7 +843,10 @@ class Changes:
         wid = w.id()
         got = bars.get(wid)
         if not got:
-            if wid in shut or w.active_panel() == "input":
+            # A panel of ours from before the package was loaded again is still
+            # open, and nothing here knows its view: a new one takes its place.
+            ours = bool(w.settings().get(BAR_OPEN)) and w.active_panel() == "input"
+            if wid in shut or (w.active_panel() == "input" and not ours):
                 return      # another panel has the place, or someone's prompt is open
             keep_panel(w, w.active_panel())
             focused = w.active_view()
@@ -854,6 +857,7 @@ class Changes:
                 if bars.get(wid) and bars[wid][2] is mark:
                     del bars[wid]
                     shut.add(wid)
+                    w.settings().erase(BAR_OPEN)
                     # Closed by hand (escape), no panel is open after it and it
                     # stays closed; another panel in its place (a terminal,
                     # Find) and it is back when that one closes (_tick).
@@ -866,9 +870,16 @@ class Changes:
             v.set_read_only(True)
             v.erase_phantoms("git_tab_changes_bar")     # the widget is Sublime's one: of the time before
             got = bars[wid] = (v, sublime.PhantomSet(v, "git_tab_changes_bar"), mark)
+            w.settings().set(BAR_OPEN, True)
             if focused:
                 w.focus_view(focused)
         v, phantoms = got[0], got[1]
+        if not w.settings().get(BAR_OPEN):
+            w.settings().set(BAR_OPEN, True)    # a panel this one replaced says, late, that it closed
+        # The panel's scheme is the tab's as it is now, not as it was when the panel was made.
+        scheme = self.view.settings().get("color_scheme")
+        if scheme and v.settings().get("color_scheme") != scheme:
+            v.settings().set("color_scheme", scheme)
         em = self.view.em_width() or CHAR
         self.bar_width = int(v.viewport_extent()[0])
         # A panel only just made has no width yet: the tab's own, then (_tick draws again).
@@ -960,9 +971,7 @@ class Changes:
             "caret_extra_width": 0, "caret_style": "solid", "repl": True, HEAD: True,
         }.items():
             s.set(key, value)
-        scheme = scheme_with_rules(v)       # with the selected row's tint for the caret's line
-        if scheme:
-            s.set("color_scheme", scheme)
+        use_scheme(v, scheme_with_rules(v))       # with the selected row's tint for the caret's line
         v.set_scratch(True)
         v.set_read_only(True)
         self.head = v
@@ -1519,16 +1528,22 @@ class Changes:
         k = self.k
         I = self.icon
         em = self.view.em_width() or CHAR
-        icons = [I("file", "Open the file", lambda f=f: actions.open_file(self.window, self.repo, f.path))]
+        # As in the bar and the Git tab's lists: a quiet gray to open the file,
+        # the scheme's red to throw its changes away, green and yellow to stage.
+        tones = col.icons
+        quiet = hexc(strong(drawn.hex_rgb(col.fg), drawn.hex_rgb(col.bg), 5.5))
+        icons = [I("file", "Open the file", lambda f=f: actions.open_file(self.window, self.repo, f.path), color=quiet)]
         if not self.read_only:
             if self.staged:
-                icons.append(I("minus", "Unstage the file", lambda f=f: actions.unstage(self.window, self.repo, [f.path])))
+                icons.append(I("minus_heavy", "Unstage the file",
+                               lambda f=f: actions.unstage(self.window, self.repo, [f.path]), color=tones["yellow"]))
             elif f.conflicted:
-                icons.append(I("plus", "Mark resolved (stage it)",
-                               lambda f=f: actions.stage(self.window, self.repo, [f.path])))
+                icons.append(I("plus_heavy", "Mark resolved (stage it)",
+                               lambda f=f: actions.stage(self.window, self.repo, [f.path]), color=tones["green"]))
             else:
-                icons.append(I("discard", "Restore the file", lambda f=f: self.restore_file(f)))
-                icons.append(I("plus", "Stage the file", lambda f=f: actions.stage(self.window, self.repo, [f.path])))
+                icons.append(I("discard", "Restore the file", lambda f=f: self.restore_file(f), color=tones["red"]))
+                icons.append(I("plus_heavy", "Stage the file",
+                               lambda f=f: actions.stage(self.window, self.repo, [f.path]), color=tones["green"]))
         stats = '<span style="color: {};">+{}</span>&nbsp;<span style="color: {};">−{}</span>'.format(
             self.green(), f.added, self.red(), f.deleted)
         name = f.path if not f.old_path else "{} → {}".format(f.old_path, f.path)

@@ -365,10 +365,8 @@ def open_tab(window: sublime.Window, data: Data) -> None:
     history = make(left, HISTORY_SETTING, "Git")
     # A scheme copy of its own (scheme.scheme_with_rules): the selected row is
     # the caret's line, highlighted in the row tint, the caret unseen.
-    from .scheme import scheme_with_rules
-    path = scheme_with_rules(history)
-    if path:
-        history.settings().set("color_scheme", path)
+    from .scheme import scheme_with_rules, use_scheme
+    use_scheme(history, scheme_with_rules(history))
     history.settings().set("highlight_line", True)
     c = Controller(window, history, panel, data)
     controllers[window.id()] = c
@@ -644,7 +642,9 @@ class Controller:
         phantoms carry the colors they were drawn with, so draw again, once
         Sublime has applied the new scheme to the views."""
         from .scheme import apply_scheme, base_for
-        if self.history.settings().get("git_tab.base_scheme") not in (None, base_for(self.window)):
+        from .scheme import shows_copy
+        base = base_for(self.window)
+        if self.history.settings().get("git_tab.base_scheme") not in (None, base) or not shows_copy(self.history, base):
             # Its scheme copy is of the scheme it had: a new copy, then draw.
             apply_scheme(self.history, lambda: self.history.is_valid() and self.draw())
             return
