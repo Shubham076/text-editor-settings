@@ -11,6 +11,7 @@
         "--purplish": "#ebdbb2",
         "--redish": "#dd7b70",
         "--yellowish": "#fabd2f",
+        "--brownish": "#C9B79CFF",
         "inserted": "#424836",
         "inserted_word": "#535834",
         "deleted": "#423d40",
@@ -164,6 +165,12 @@
         {
             "name": "region pink color",
             "scope": "region.pinkish",
+            "background": "var(background)"
+        },
+        {
+            "name": "region brown color",
+            "scope": "region.brownish",
+            "foreground": "var(--brownish)",
             "background": "var(background)"
         },
         {

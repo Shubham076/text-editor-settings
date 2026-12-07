@@ -330,14 +330,15 @@ class IntelliJToSublimeJSONConverter:
 
         # Add permanent color palette variables based on theme brightness
         light_theme_colors = {
-            "--bluish": "#343e5e",
-            "--cyanish": "#316a6a",
-            "--greenish": "#388E3C",
-            "--orangish": "#F78D8C",
-            "--pinkish": "#D3859A",
-            "--purplish": "#e5bb00",
-            "--redish": "#9b362b",
-            "--yellowish": "#B28C00"
+            "--bluish": "#6273A2FF",
+            "--cyanish": "#6B9191FF",
+            "--greenish": "#838A52FF",
+            "--orangish": "#B28C00",
+            "--pinkish": "#A17C9AFF",
+            "--purplish": "#87678CFF",
+            "--redish": "#9A6B6BFF",
+            "--yellowish": "#B28C00",
+            "--brownish": "#75634FFF"
         }
 
         dark_theme_colors = {
@@ -348,7 +349,8 @@ class IntelliJToSublimeJSONConverter:
             "--pinkish": "#d3859a",
             "--purplish": "#ebdbb2",
             "--redish": "#dd7b70",
-            "--yellowish": "#fabd2f"
+            "--yellowish": "#fabd2f",
+            "--brownish": "#C9B79CFF"
         }
 
         git_diff_colors_light = {
@@ -632,6 +634,13 @@ class IntelliJToSublimeJSONConverter:
                 "name": "region pink color",
                 "scope": "region.pinkish",
                 # "foreground": "var(--pinkish)",
+                "background": "var(background)"
+            },
+            {
+                # Text a shade softer than the text color (file names in the Git tab).
+                "name": "region brown color",
+                "scope": "region.brownish",
+                "foreground": "var(--brownish)",
                 "background": "var(background)"
             }
         ]

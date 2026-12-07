@@ -3,14 +3,15 @@
     "author": "Converted from IntelliJ theme",
     "variables": {
         "popup_bg": "#e4e3e3",
-        "--bluish": "#647093",
-        "--cyanish": "#5B8585FF",
-        "--greenish": "#838a52",
-        "--orangish": "#F78D8C",
-        "--pinkish": "#D3859A",
-        "--purplish": "#e5bb00",
+        "--bluish": "#6273A2FF",
+        "--cyanish": "#6B9191FF",
+        "--greenish": "#838A52FF",
+        "--orangish": "#B28C00",
+        "--pinkish": "#A17C9AFF",
+        "--purplish": "#87678CFF",
         "--redish": "#9A6B6BFF",
         "--yellowish": "#B28C00",
+        "--brownish": "#75634FFF",
         "inserted": "#e4e4dc",
         "inserted_word": "#d6d7c8",
         "deleted": "#eae4e4",
@@ -176,6 +177,12 @@
         {
             "name": "region pink color",
             "scope": "region.pinkish",
+            "background": "var(background)"
+        },
+        {
+            "name": "region brown color",
+            "scope": "region.brownish",
+            "foreground": "var(--brownish)",
             "background": "var(background)"
         },
         {
