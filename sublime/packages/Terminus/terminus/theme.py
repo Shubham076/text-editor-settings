@@ -95,7 +95,9 @@ class TerminusGenerateThemeCommand(sublime_plugin.WindowCommand):
                 light_black = view.style_for_scope("comment")["foreground"]
                 white = highlight
                 window.destroy_output_panel(_panel)
-            light_color_template = "color({} l(+ 15%))"
+            # bright/bold colors stand out by moving away from the background:
+            # lighter on a dark scheme, darker on a light one
+            light_color_template = "color({} l(+ 15%))" if is_dark_theme else "color({} l(- 15%))"
             variables = {
                 "background": palette["background"],
                 "foreground": palette["foreground"],
