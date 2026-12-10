@@ -247,9 +247,12 @@ class PanelUI(Renderer):
 			self.total = (strip_width - 2) / self.font
 			phantoms = [self.strip_phantom(navigate)]
 			self.total = (self.width - 2) / self.font
-			content = [(self.tabs_anchor, self.toolbar.tabs(), sublime.LAYOUT_INLINE)]
-			# the panes fill the viewport under the tab row
-			fill = max(0, height - self.font * TABS_HEIGHT - 6)
+			# Breakpoints is a page of its own, reached from the ⋮ menu: no tab row over it, and the
+			# strip holds the way back (`Toolbar.breakpoints_strip`). The panes fill the viewport under
+			# the tab row, or all of it
+			page = self.layout == 'breakpoints'
+			content = [] if page else [(self.tabs_anchor, self.toolbar.tabs(), sublime.LAYOUT_INLINE)]
+			fill = max(0, height - (0 if page else self.font * TABS_HEIGHT) - 6)
 			content.extend((self.panes_anchor + index, pane, sublime.LAYOUT_INLINE) for index, pane in enumerate(self.panes(fill)))
 			self.view_phantoms.update([sublime.Phantom(sublime.Region(at), self.document(html), layout, navigate) for at, html, layout in content])
 		elif self.body:

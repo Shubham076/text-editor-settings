@@ -12,7 +12,7 @@ import zlib
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
 	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'minus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
-	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2,
+	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2, 'more': 1.2, 'environment': 1.2, 'back-inline': 1.0, 'log-format': 1.2, 'log-normal': 1.2, 'log-compact': 1.2, 'log-fields': 1.2, 'log-pretty': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
 # The buttons of the bar are drawn larger inside their box, about the centre: the shapes keep a
@@ -93,6 +93,25 @@ ICONS = {
 	# while they are shown, an empty outline while they are not
 	'inline-values': (('line', (3, 8), (8, 8)), ('line', (3, 16), (6.5, 16)), ('srect', 12.5, 7, 20.5, 17, 2.5)),
 	'inline-values-off': (('line', (3, 8), (8, 8)), ('line', (3, 16), (6.5, 16)), ('rrect', 12, 6.5, 21, 17.5, 3)),
+	# the environment variables are looked up in: layers, one over the other
+	'environment': (('path', 'M12 4l8 4l-8 4l-8 -4z M4 12l8 4l8 -4 M4 16l8 4l8 -4'),),
+	# how logs are shown: a pair of braces, what a json log is written between
+	'log-format': (('poly', ((9.5, 4), (8, 4), (6.5, 5.5), (6.5, 10.5), (4.5, 12), (6.5, 13.5), (6.5, 18.5), (8, 20), (9.5, 20)), False),
+		('poly', ((14.5, 4), (16, 4), (17.5, 5.5), (17.5, 10.5), (19.5, 12), (17.5, 13.5), (17.5, 18.5), (16, 20), (14.5, 20)), False)),
+	# The four log formats, each a sketch of what it does to a log. Normal: lines as they came,
+	# ragged. Compact: one line of fields one after the other. Fields: the message, then a line a
+	# field set in under it. Pretty: json in braces, indented
+	'log-normal': (('line', (3, 6), (19, 6)), ('line', (3, 10), (13, 10)), ('line', (3, 14), (21, 14)), ('line', (3, 18), (10, 18))),
+	'log-compact': (('line', (3, 12), (7, 12)), ('line', (9.5, 12), (14.5, 12)), ('line', (17, 12), (21, 12)), ('disc', (5, 7), 1.3)),
+	'log-fields': (('line', (3, 5), (21, 5)), ('line', (7, 10), (18, 10)), ('line', (7, 14.5), (20, 14.5)), ('line', (7, 19), (16, 19))),
+	'log-pretty': (('poly', ((7, 4), (5.5, 4), (4, 5.5), (4, 10.5), (2.5, 12), (4, 13.5), (4, 18.5), (5.5, 20), (7, 20)), False),
+		('line', (10, 8), (19, 8)), ('line', (13, 12), (21, 12)), ('line', (10, 16), (17, 16))),
+	# the strip's menu of everything else: three dots, one above the other
+	'more': (('disc', (12, 5), 1.7), ('disc', (12, 12), 1.7), ('disc', (12, 19), 1.7)),
+	# the back arrow beside a word, in a labelled button: an image stands on the text's baseline, so
+	# the arrow is drawn smaller and low in its square (centred 15 of 24 down) to sit on the middle
+	# of the capitals instead of above them
+	'back-inline': (('line', (19, 15), (7, 15)), ('poly', ((12.5, 20.5), (7, 15), (12.5, 9.5)), False)),
 	'back': (('line', (19, 12), (5, 12)), ('poly', ((12, 19), (5, 12), (12, 5)), False)),  # arrow left: back to the debugger view
 	# the brand mark, and the debug button: a head on a rounded body with a seam, three legs a side
 	'bug': (('path', 'M9 9v-1a3 3 0 0 1 6 0v1 M8 9h8a6 6 0 0 1 1 3v3a5 5 0 0 1 -10 0v-3a6 6 0 0 1 1 -3 M3 13h4 M17 13h4 M12 20v-6'

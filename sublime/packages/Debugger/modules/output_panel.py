@@ -1,5 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Callable, Any, ClassVar, cast
+import time
+
 import sublime
 import sublime_plugin
 
@@ -594,6 +596,15 @@ class OutputPanel(core.Dispose):
 	def on_query_completions(self, prefix: str, locations: list[int]) -> Any: ...
 
 
+# when the toolbar strip last took focus, which is what pressing one of its buttons does
+STRIP_PRESSED = [0.0]
+
+
+def close_strip_popup():
+	from .ui.toolbar import close_popup
+	close_popup()
+
+
 class OutputPanelEventListener(sublime_plugin.EventListener):
 	def on_modified(self, view: sublime.View):
 		if panel := OutputPanel.from_input_view.get(view):
@@ -624,6 +635,13 @@ class OutputPanelEventListener(sublime_plugin.EventListener):
 		panel.on_selection_modified()
 
 	def on_activated(self, view: sublime.View):
+		if view in OutputPanel.from_input_view:
+			STRIP_PRESSED[0] = time.monotonic()
+		elif time.monotonic() - STRIP_PRESSED[0] > 0.4:
+			# Another view taking focus closes a menu of the toolbar strip. Pressing the strip hands
+			# its focus straight back to the output (below): that one is the press, and leaves the
+			# menu to the button that was pressed
+			close_strip_popup()
 		if panel := OutputPanel.from_input_view.get(view):
 			# a strip holding the toolbar never takes focus (it would recolour and shift); a prompt strip does
 			if panel.prompt_view != view:
@@ -640,6 +658,10 @@ class OutputPanelEventListener(sublime_plugin.EventListener):
 			panel.on_deactivated()
 
 	def on_text_command(self, view: sublime.View, command_name: str, args: Any):
+		if command_name == 'drag_select':
+			# a click in any view closes a menu of the toolbar strip, which Sublime does only for a
+			# click in the popup's own view. Not on a changed selection: a terminal moves it as it prints
+			close_strip_popup()
 		if panel := OutputPanel.from_view.get(view):
 			return panel.on_text_command(command_name, args)
 

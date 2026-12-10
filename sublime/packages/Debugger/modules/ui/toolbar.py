@@ -10,6 +10,7 @@ from .. import configurations, core, dap
 from ..settings import Settings
 from ..views.session_scope import root_of
 from .configuration_picker import ConfigurationPicker
+from .icons import icon_data_uri
 from .output_tabs import console_panels, terminal_panels
 from .state import session_status
 from .style import CH, CHIP_CROSS, CHIP_CROSS_DROP, CHIP_CROSS_GAP, CHIP_DOT_GAP, CHIP_GAP, CHIP_NAME, CHIP_PAD, CHIP_SHORT, DASHBOARDS, PAD, STRIP_END, TAB_NAME, TABS, TOOL, ZW
@@ -36,6 +37,18 @@ def short_names(names):
 	if not cut or any(len(name) <= cut for name in names):
 		return names
 	return [name[cut:] for name in names]
+
+
+# The strip menu that is open, if one is: its view, which menu it is, and a token of this opening
+OPEN_POPUP = {}
+
+
+def close_popup():
+	"""Closes the strip's open menu, if there is one"""
+	view = OPEN_POPUP.get('view')
+	OPEN_POPUP.clear()
+	if view is not None and view.is_valid() and view.is_popup_visible():
+		view.hide_popup()
 
 
 class Toolbar:
@@ -69,8 +82,8 @@ class Toolbar:
 
 		Left to right: a back arrow to the call stack (on the call stack itself the brand mark holds
 		that slot, so the chips start at the same place on every tab), a chip for every configuration
-		that is running, the controls of the selected one, and at the far end the breakpoints view
-		and the settings.
+		that is running, the controls of the selected one with scroll to end and clear after them,
+		and at the far end the ⋮ menu with the rest (`more_items`).
 
 		The chips are what the picker and the status badge were: with several configurations running
 		each is one click away, and the dot of a chip is its status. The strip is one line and cannot
@@ -78,6 +91,8 @@ class Toolbar:
 		is paused, restart and stop while nothing runs.
 		"""
 		ui = self.ui
+		if ui.body and ui.layout == 'breakpoints':
+			return self.breakpoints_strip()
 		if ui.body and ui.layout == 'debugger':
 			lead = ui.slot('<span class="brand" title="Debugger">{}</span>'.format(ui.icon('bug', 'muted')), TOOL, 'center')
 		else:
@@ -85,14 +100,14 @@ class Toolbar:
 		lead += ui.slot('', 0.4)
 		lead_width = TOOL + 0.4
 		controls, controls_width = self.strip_controls()
-		# the environment at the far end with the tools: it is about every start, not one configuration
-		tail, environment_width = self.environment_control()
-		tail += self.tasks_tool()
+		# The far end is one button, the menu of everything that is not about the program on screen
+		# (`more_items`): the room it frees is the chips'. Lit on the breakpoints tab, which it opens
+		# Inline values stays out of it, a toggle used while stepping and one click away
+		tail = ui.tool('log-format', 'Log format: {} · change'.format(self.log_mode()), self.show_log_formats)
 		tail += self.inline_values_tool()
-		tail += ui.tool('breakpoints', 'Show breakpoints', partial(self.select_tab, 'breakpoints'), primary=ui.state.tab == 'breakpoints')
-		tail += ui.tool('settings', 'Debugger settings', self.settings)
+		tail += ui.tool('more', 'More: stop all, tasks, environment, breakpoints, settings', self.show_more, primary=ui.state.tab == 'breakpoints')
 		# a little over what the tools take: every slot is rounded to a whole pixel
-		tail_width = 4 * TOOL + 0.3 + environment_width
+		tail_width = 3 * TOOL + 0.3
 		width = ui.total - PAD - STRIP_END
 		cell = 'toolbar joined strip'
 		style = 'style="width:{}px;"'.format(ui.px(width))
@@ -106,6 +121,245 @@ class Toolbar:
 		gap = max(0, width - controls_width - tail_width)
 		return '<div class="{}" {}>{}{}</div><div class="{} continued" {}>{}{}{}</div>'.format(
 			cell, style, lead, chips, cell, style, controls, ui.slot('', gap), tail)
+
+	def more_items(self):
+		"""(value, label, hint, group, callback, icon) for each row of the ⋮ menu, in its order
+
+		What the strip had at its far end, and stop all: the controls of the program on screen stay on
+		the strip, with scroll to end and clear, and these are about the debugger as a whole. A row is
+		left out when it has nothing to act on (environment without environments to choose from); stop
+		all is always there, without an action while nothing runs. The hint is the short state at the right end of a row.
+		"""
+		ui = self.ui
+		backend = ui.backend
+		items = []
+		# always the first row, so it is where it was when it is wanted; with nothing running it says so
+		roots = self.running_roots()
+		items.append(('stop-all', 'Stop all sessions', '{} running'.format(len(roots)) if roots else 'none running', 'Run', self.stop_all if roots else None, 'stop'))
+		running = bool(getattr(backend, 'tasks', None) and backend.tasks.get_running())
+		items.append(('tasks', 'Run a task…', 'one running' if running else '', 'Run', self.show_tasks, 'tasks'))
+		project = backend.project
+		names = [environment.name for environment in getattr(project, 'environments', None) or []]
+		if names:
+			selected = getattr(project, 'environment_name', None)
+			items.append(('environment', 'Environment', selected if selected in names else 'none', 'Run', self.show_environments, 'environment'))
+		items.append(('breakpoints', 'Breakpoints', '', 'View', partial(self.select_tab, 'breakpoints'), 'breakpoints'))
+		items.append(('settings', 'Debugger settings…', '', 'Debugger', self.settings, 'settings'))
+		return items
+
+	def more_html(self, items, handlers):
+		"""The ⋮ menu: one line a row, its icon, its label and its hint, and a rule between groups
+
+		Drawn with the strip's own stylesheet and font, so it is the same bar's menu and not a sheet of
+		its own: no title, no group headings and no footer, which made each row three lines tall.
+		"""
+		ui = self.ui
+		label_width = max(len(item[1]) for item in items) * CH + 2.5
+		hint_width = max([len(item[2]) for item in items] + [1]) * CH + 0.5
+		rows = []
+		group = None
+		for value, label, hint, item_group, callback, icon in items:
+			if group is not None and item_group != group:
+				rows.append('<div class="menu-rule"></div>')
+			group = item_group
+			tone = 'disabled' if callback is None else 'danger' if value == 'stop-all' else 'default'
+			content = (ui.slot(self.menu_icon(icon, tone), 2.2) + ui.slot(escape(label), label_width)
+				+ ui.slot('<span class="menu-hint">{}</span>'.format(escape(hint)), hint_width, 'right'))
+			if callback is None:
+				rows.append('<div class="menu-row off">{}</div>'.format(content))
+				continue
+			key = str(len(handlers))
+			handlers[key] = callback
+			rows.append('<div class="menu-row"><a href="{}" title="{}">{}</a></div>'.format(key, escape(label, quote=True), content))
+		# A popup's `--background` and `--foreground` are Sublime's popup colours (the yellow of a
+		# tooltip), not the panel's: the scheme's own are written in instead. The menu's ground is the
+		# strip's grey (`$strip`, the background 7% of the way to the text), so it stands off the panel
+		# it opens over as the bar it belongs to does
+		return self.menu_document(''.join(rows))
+
+	def menu_document(self, rows):
+		"""A popup menu of the strip: its rows in the strip's stylesheet, on the strip's grey"""
+		ui = self.ui
+		background, foreground = ui.palette['background'], ui.palette['foreground']
+		surface = '#' + ''.join('%02x' % round(int(background[i:i + 2], 16) * 0.93 + int(foreground[i:i + 2], 16) * 0.07) for i in (1, 3, 5))
+		html = ui.document('<div class="menu">{}</div>'.format(rows))
+		return html.replace('var(--background)', surface).replace('var(--foreground)', foreground)
+
+	def menu_icon(self, name, tone):
+		"""An icon beside a menu label, on the middle of its capitals
+
+		minihtml stands an image on the text's baseline, so a bar-sized icon centred in its square
+		rises above the word beside it. The menu draws its icons a little smaller (0.95rem) and two
+		grid units low in their square, which puts their middle where the capitals' middle is.
+		"""
+		ui = self.ui
+		size = ui.px(0.95)
+		uri = icon_data_uri(name, ui.tint(tone), size * 2, 1.0, 2.0)
+		return '<img class="icon" src="{}" style="width:{}px;height:{}px;">'.format(uri, size, size)
+
+	def show_more(self):
+		handlers = {}
+		self.popup('more', self.more_html(self.more_items(), handlers), handlers)
+
+	def popup(self, kind, html, handlers):
+		"""Opens one of the strip's menus; a row runs its action and closes it
+
+		Pressing the button of the menu that is open closes it, and so does a click anywhere else
+		(`close_popup`, from the output panel's listener): Sublime closes a popup on escape or a click
+		in its own view only, and the strip it opens over hands its focus straight back to the output.
+		"""
+		ui = self.ui
+		view = ui.header_view or ui.view
+		if not view.is_valid():
+			return
+		if OPEN_POPUP.get('kind') == kind and view.is_popup_visible():
+			close_popup()
+			return
+		token = object()
+
+		def navigate(href):
+			close_popup()
+			if callback := handlers.get(href):
+				callback()
+
+		def hidden():
+			if OPEN_POPUP.get('token') is token:
+				OPEN_POPUP.clear()
+
+		view.show_popup(html, location=0, max_width=ui.px(44), max_height=ui.px(44), on_navigate=navigate, on_hide=hidden)
+		OPEN_POPUP.clear()
+		OPEN_POPUP.update(view=view, kind=kind, token=token)
+
+	def choice_html(self, rows, handlers):
+		"""A popup list to pick one from: (label, hint, chosen, callback, icon) rows, a tick on the chosen one
+
+		The tasks, the environments and the log formats, in the ⋮ menu's look: one line a row, its
+		icon, its label, the hint and the tick at its right end, and a row without a callback (a rule)
+		between groups.
+		"""
+		ui = self.ui
+		label_width = max(len(row[0]) for row in rows if row[3]) * CH + 2.5
+		hint_width = max([len(row[1]) for row in rows if row[3]] + [1]) * CH + 0.5
+		html = []
+		for label, hint, chosen, callback, icon in rows:
+			if callback is None:
+				html.append('<div class="menu-rule"></div>')
+				continue
+			key = str(len(handlers))
+			handlers[key] = callback
+			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}{}</a></div>'.format(key, escape(label, quote=True),
+				ui.slot(self.menu_icon(icon, 'default' if chosen else 'muted'), 2.2),
+				ui.slot('<b>{}</b>'.format(escape(label)) if chosen else escape(label), label_width),
+				ui.slot('<span class="menu-hint">{}</span>'.format(escape(hint)), hint_width, 'right'),
+				ui.slot('&#10003;' if chosen else '', 2.0, 'right')))
+		return self.menu_document(''.join(html))
+
+	def show_choices(self, kind, rows):
+		handlers = {}
+		self.popup(kind, self.choice_html(rows, handlers), handlers)
+
+	# -- log format ------------------------------------------------------------------------
+
+	LOG_FORMATS = (('normal', 'Normal', 'as printed'), ('compact', 'Compact', 'a line a log'),
+		('fields', 'Fields', 'a line a field'), ('pretty', 'Pretty', 'indented json'))
+
+	def log_mode(self):
+		"""The `log_formatting` setting as one of the four formats: `off`, its old name, is normal, as is anything unknown"""
+		value = getattr(Settings, 'log_formatting', None)
+		return value if value in [mode for mode, _, _ in self.LOG_FORMATS] else 'normal'
+
+	def show_log_formats(self):
+		"""The log formats to pick from, the one in use ticked: the `log_formatting` setting"""
+		mode = self.log_mode()
+		self.show_choices('log-format', [(label, hint, value == mode, partial(self.set_log_format, value), 'log-' + value) for value, label, hint in self.LOG_FORMATS])
+
+	def set_log_format(self, mode):
+		"""Sets `log_formatting`, which the consoles follow from their next line, and the terminal on screen too
+
+		A terminal is told its format when it opens, so the one this bar is under is changed in place;
+		others keep theirs until they open again. A configuration or task with its own
+		`log_formatting` keeps that.
+		"""
+		Settings.log_formatting = mode
+		panel = self.output()
+		if panel and not self.console():
+			try:
+				from Terminus.terminus.terminal import Terminal  # type: ignore
+				from Terminus.terminus.log_formatting import mode_of  # type: ignore
+			except ImportError:
+				return
+			terminal = Terminal.from_id(panel.view.id())
+			if terminal is not None and getattr(terminal, 'log_formatting', None) is not None:
+				terminal.log_formatting.mode = mode_of(mode)
+		self.ui.invalidate()
+
+	# -- tasks and environments ------------------------------------------------------------
+
+	@core.run
+	async def show_tasks(self):
+		"""The tasks of the project and of the adapters, what is running first, to run one
+
+		The rows of the quick panel the tasks button had (`task_list.items`): a running one opens its
+		tab, any other is run. Then the way to the file they are defined in.
+		"""
+		from .. import task_list
+		from ..commands.commands_tasks import RunTask
+		backend = self.ui.backend
+		variables = backend.project.extract_variables()
+		tasks = list(backend.project.tasks)
+		for adapter in dap.Adapter.registered:
+			tasks.extend(await adapter.tasks(variables))
+		runner = RunTask()
+		items, _ = task_list.items(backend, tasks, lambda task: runner.run_task(backend, task, variables), RunTask.last_run_task_name.get(backend))
+		rows = [(item.text, item.annotation or '', False, item.display_or_run, 'tasks') for item in items]
+		if not rows:
+			rows.append(('No tasks yet', '', False, lambda: backend.project.open_project_configurations_file(), 'tasks'))
+		rows += [('', '', False, None, ''), ('Edit configuration file', '', False, lambda: backend.project.open_project_configurations_file(), 'edit')]
+		self.show_choices('tasks', rows)
+
+	def show_environments(self):
+		"""The environments of `debugger_environments`, the one `${environment:NAME}` is looked up in ticked"""
+		project = self.ui.backend.project
+		selected = getattr(project, 'environment_name', None)
+		rows = [(environment.name, '', environment.name == selected, partial(project.set_environment, environment.name), 'environment')
+			for environment in getattr(project, 'environments', None) or []]
+		if rows:
+			self.show_choices('environment', rows)
+
+	def running_roots(self):
+		"""The root of every session that is going, each once"""
+		roots = []
+		for session in getattr(self.ui.backend, 'sessions', None) or []:
+			root = root_of(session)
+			if root not in roots:
+				roots.append(root)
+		return roots
+
+	@core.run
+	async def stop_all(self):
+		"""Stops every session of the debugger, of every configuration, not only the selected one"""
+		backend = self.ui.backend
+		try:
+			for root in self.running_roots():
+				await backend.stop(root)
+		except dap.Error as error:
+			backend.console.error(str(error))
+
+	def breakpoints_strip(self):
+		"""The strip under the Breakpoints page: the way back to the debugger and the page's name
+
+		Nothing of a session is there: the page edits breakpoints, which running sessions pick up as
+		they are, and the controls are one click away on the tab the button goes back to.
+		"""
+		ui = self.ui
+		width = ui.total - PAD - STRIP_END
+		back = ui.link(ui.icon('back-inline') + ui.slot('', CHIP_DOT_GAP) + 'Debugger', self.leave_breakpoints, 'Back to the debugger', 'cfg more')
+		title = '<span class="strip-title">Breakpoints</span>'
+		return '<div class="toolbar joined strip" style="width:{}px;">{}{}{}</div>'.format(ui.px(width), back, ui.slot('', 1.2), title)
+
+	def leave_breakpoints(self):
+		"""Back to the tab the Breakpoints page was opened from, the call stack when it is not known"""
+		self.select_tab(getattr(self.ui.backend, 'breakpoints_return', None) or 'debugger')
 
 	def environment_control(self):
 		"""The environment `${environment:NAME}` is looked up in, which opens the list of them, and its width in rem
@@ -183,15 +437,13 @@ class Toolbar:
 			controls += ui.tool('restart', 'Restart', partial(self.transport, 'restart'), session.is_stoppable)
 			controls += ui.tool('stop', 'Stop', partial(self.transport, 'stop'), session.is_stoppable, css='stop')
 			width += 2 * TOOL
-		if self.output():
-			# after stop, set off from the buttons that act on the program: these only act on the
-			# output on screen. To its end on a console and on a terminal, the two that grow
-			controls += ui.separator() + ui.tool('to-end', 'Scroll to the end', self.scroll_to_end)
-			width += TOOL + 1.5
-		if self.console():
-			# emptying is there on a console tab alone, the only thing it clears
-			controls += ui.tool('trash', 'Clear console', self.clear_console)
-			width += TOOL
+		# After stop, set off from the buttons that act on the program: these act on the output on
+		# screen. Always on the strip, in the same place on every tab, and greyed out under a dashboard,
+		# which has no output to scroll or empty
+		output = bool(self.output())
+		controls += ui.separator() + ui.tool('to-end', 'Scroll to the end', self.scroll_to_end, output)
+		controls += ui.tool('trash', 'Clear the terminal' if output and not self.console() else 'Clear console', self.clear_output, output)
+		width += 2 * TOOL + 1.5
 		return controls, width
 
 	def output(self):
@@ -218,6 +470,17 @@ class Toolbar:
 		from ..output_panel_console import ConsoleOutputPanel
 		panel = self.ui.panel
 		return panel if isinstance(panel, ConsoleOutputPanel) else None
+
+	def clear_output(self):
+		"""Empties the console or the terminal on screen; the program goes on as it was
+
+		A terminal is cleared the way Terminus clears one (a soft reset): the text goes and the
+		process, its shell and what it prints next stay.
+		"""
+		if self.console():
+			self.clear_console()
+		elif panel := self.output():
+			panel.view.run_command('terminus_reset', {'soft': True})
 
 	def clear_console(self):
 		"""Empties the console that is open, and no other: the program and its session go on as they were"""
@@ -333,27 +596,21 @@ class Toolbar:
 			self.ui.invalidate()
 
 	def chips(self, room):
-		"""The tabs and the selector that fit in `room` rem, and the width they take
+		"""The tabs that fit in `room` rem and the switcher after them, and the width they take
 
-		Two kinds of thing, and each stays what it is.
+		The tabs are the configurations that were selected or started (`chip_items`), in the order
+		they were opened, under their names without the words they all start with. Pressing one
+		selects it, which shows its output; only the selected one has a cross, which takes it off
+		the bar (the others are taken off from the switcher's list), so each costs the room of its
+		name alone.
 
-		The selector is the one box that chooses the configuration: always there, always last,
-		right beside the buttons that run it, with the chevron of the list in it and no cross, and
-		pressing it opens the list. The selection has a tab, highlighted, which is its name, so the
-		selector is the chevron alone: the bar is one line, and a name written twice cost the room
-		of a tab. It says `Select configuration` with none, and names a selection that has no tab:
-		a compound, or a tab that did not fit.
-
-		The tabs before it are the configurations that were selected or started (`chip_items`), in
-		the order they were opened, under their names without the words they all start with. They
-		are tabs and nothing else: pressing one makes it the selection, which highlights it where it
-		stands, and its cross takes it off the bar. No tab moves or goes because another was pressed
-		or because it was started or stopped, and none opens the list. Picking a configuration from
-		the list opens its tab after the others.
-
-		When they do not all fit, tabs go from the far end, the selected one last, and a count
-		(`+2`) before the selector says how many: the list has every configuration. A selector too
-		long for the room is clipped, and when even that is too wide the caller wraps the strip.
+		When they do not all fit, the tabs used longest ago go first (`recent`), never the selected
+		one, and they are listed by the switcher: one box at the end, right beside the buttons that
+		run the selection. It reads `+2 ▾` then, its dot the most pressing state among the hidden
+		ones (paused before running), and pressing it opens their list (`show_sessions`). With
+		nothing hidden it is the chevron alone and opens the list of every configuration. It names
+		the selection when the selection has no tab (a compound) and says `Select configuration`
+		with none.
 		"""
 		ui = self.ui
 		rows = self.chip_items()
@@ -362,74 +619,134 @@ class Toolbar:
 		selection = self.selection()
 		selector = (selection[0], selection[1], self.chip_label(selection[0].name, CHIP_NAME)) if selection else None
 		nothing = 'Select configuration'
+		recent = self.recent()
 
 		def tab_width(entry):
-			return 2 * CHIP_PAD + CH + CHIP_DOT_GAP + len(entry[3]) * CH + CHIP_CROSS_GAP + CHIP_CROSS + 0.15 + CHIP_GAP
+			cross = CHIP_CROSS_GAP + CHIP_CROSS if entry[2] else 0
+			return 2 * CHIP_PAD + CH + CHIP_DOT_GAP + len(entry[3]) * CH + cross + 0.15 + CHIP_GAP
 
 		def named():
 			# a tab that is highlighted already says what is selected
 			return not any(entry[2] for entry in tabs)
 
-		def selector_width():
+		def selector_width(hidden):
+			count = (CH + CHIP_DOT_GAP + len('+{}'.format(len(hidden))) * CH + CHIP_DOT_GAP) if hidden else 0
 			if not named():
-				return 2 * CHIP_PAD + 0.8 + 0.15 + CHIP_GAP
+				return 2 * CHIP_PAD + count + 0.8 + 0.15 + CHIP_GAP
 			# the dot and the name of the selection, or what it says with none, and the chevron
 			text = CH + CHIP_DOT_GAP + len(selector[2]) * CH if selector else len(nothing) * CH
-			return 2 * CHIP_PAD + text + CHIP_DOT_GAP + 0.8 + 0.15 + CHIP_GAP
-
-		def count_width(hidden):
-			return 2 * CHIP_PAD + len('+{}'.format(hidden)) * CH + 0.15 + CHIP_GAP if hidden else 0
+			return 2 * CHIP_PAD + text + CHIP_DOT_GAP + count + 0.8 + 0.15 + CHIP_GAP
 
 		def total(hidden):
-			return sum(tab_width(entry) for entry in tabs) + count_width(hidden) + selector_width()
+			return sum(tab_width(entry) for entry in tabs) + selector_width(hidden)
 
-		hidden = 0
+		hidden = []
 		while total(hidden) > room and tabs:
-			# from the far end, and the selected tab only when it is the last there is
 			others = [index for index, entry in enumerate(tabs) if not entry[2]]
-			tabs.pop(others[-1] if others else -1)
-			hidden += 1
+			if others:
+				# the one used longest ago, of two never used the one further along
+				index = min(others, key=lambda i: (recent.index(tabs[i][0].name) if tabs[i][0].name in recent else -1, -i))
+			else:
+				index = len(tabs) - 1
+			hidden.insert(0, tabs.pop(index))
 		if selector and total(hidden) > room:
 			item, status, label = selector
 			keep = max(4, len(label) - int((total(hidden) - room) / CH) - 1)
 			selector = (item, status, self.chip_label(label, keep))
 
-		def dotted(status, label):
-			# The dot is a glyph coloured by the stylesheet, as the status badge it replaces was, so
-			# it is the very green and yellow the rest of the debugger uses: `var(--greenish)` held
-			# to a readable contrast by minihtml. A rasterised icon would have to resolve that colour
-			# itself, and what `view.style()` reports for it is not what the stylesheet draws.
-			kind = {'Paused': 'warnish', 'Running': 'infoish'}.get(status, 'faint')
-			dot = '<span class="{}">{}</span>'.format(kind, '&#9679;' if kind != 'faint' else '&#9675;')
-			return dot + ui.slot('', CHIP_DOT_GAP) + escape(label).replace(' ', '&nbsp;')
-
 		html = ''
 		for item, status, selected, label in tabs:
-			# The box is a span holding two links, the name and its cross: a link cannot hold another,
-			# and two boxes side by side show a seam where they meet, as minihtml rounds every corner
-			# of each or none. Its room on the right is a slot and not padding: minihtml leaves the
-			# right padding of a span out of the line, so the cross met the border and the next chip
-			# met this one.
 			active = ' active' if selected else ''
-			name = ui.link(dotted(status, label), partial(self.picker.select, item.id_ish), '{} · {}'.format(item.name, status), 'cfg-name' + active)
-			cross = ui.link(ui.slot(ui.icon('chip-close', 'default', drop=CHIP_CROSS_DROP), CHIP_CROSS, 'center'),
-				partial(self.remove_chip, item), 'Remove {} from the bar'.format(item.name), 'cfg-cross')
-			html += '<span class="cfg boxed{}">{}{}{}{}</span>'.format(active, name, ui.slot('', CHIP_CROSS_GAP), cross, ui.slot('', CHIP_PAD))
-			html += ui.slot('', CHIP_GAP)
-		if hidden:
-			html += ui.link('+{}'.format(hidden), self.picker.show, '{} more on the bar · show the list'.format(hidden), 'cfg count')
+			name = ui.link(self.dotted(status, label), partial(self.select_chip, item), '{} · {}'.format(item.name, status), 'cfg-name' + active)
+			cross = ''
+			if selected:
+				# The box is a span holding two links, the name and its cross: a link cannot hold
+				# another, and two boxes side by side show a seam where they meet
+				cross = ui.slot('', CHIP_CROSS_GAP) + ui.link(ui.slot(ui.icon('chip-close', 'default', drop=CHIP_CROSS_DROP), CHIP_CROSS, 'center'),
+					partial(self.remove_chip, item), 'Remove {} from the bar'.format(item.name), 'cfg-cross')
+			# the room on the right is a slot and not padding: minihtml leaves the right padding of a
+			# span out of the line, so the cross met the border and the next chip met this one
+			html += '<span class="cfg boxed{}">{}{}{}</span>'.format(active, name, cross, ui.slot('', CHIP_PAD))
 			html += ui.slot('', CHIP_GAP)
 		chevron = ui.slot('', CHIP_DOT_GAP) + ui.icon('down', 'primary')
+		count = ''
+		if hidden:
+			urgent = next((status for wanted in ('Paused', 'Running') for _, status, _, _ in hidden if status == wanted), 'Stopped')
+			count = self.dotted(urgent, '+{}'.format(len(hidden)))
+		open_list = partial(self.show_sessions, [entry[:3] for entry in hidden]) if hidden else self.picker.show
+		more = '{} more · show them'.format(len(hidden)) if hidden else 'select run configuration'
 		if not selector:
-			html += ui.link(escape(nothing).replace(' ', '&nbsp;') + chevron, self.picker.show, 'Select run configuration', 'cfg more selector')
+			html += ui.link(escape(nothing).replace(' ', '&nbsp;') + (ui.slot('', CHIP_DOT_GAP) + count if count else '') + chevron, open_list, 'Select run configuration', 'cfg more selector')
 		else:
 			item, status, label = selector
-			# the zero-width text gives a box holding nothing but the chevron the line box, and so
-			# the height, of the ones with a name
-			content = dotted(status, label) + chevron if named() else ZW + ui.icon('down', 'primary')
-			html += ui.link(content, self.picker.show, '{} · {} · select run configuration'.format(item.name, status), 'cfg more selector')
+			if named():
+				content = self.dotted(status, label) + (ui.slot('', CHIP_DOT_GAP) + count if count else '') + chevron
+			else:
+				# the zero-width text gives a box holding nothing but the chevron the line box, and so
+				# the height, of the ones with a name
+				content = (count + chevron) if count else ZW + ui.icon('down', 'primary')
+			html += ui.link(content, open_list, '{} · {} · {}'.format(item.name, status, more), 'cfg more selector')
 		html += ui.slot('', CHIP_GAP)
 		return html, total(hidden)
+
+	def dotted(self, status, label):
+		"""A status dot and a label: green running, yellow paused, a ring stopped
+
+		The dot is a glyph coloured by the stylesheet, so it is the very green and yellow the rest of
+		the debugger uses: `var(--greenish)` held to a readable contrast by minihtml.
+		"""
+		kind = {'Paused': 'warnish', 'Running': 'infoish'}.get(status, 'faint')
+		dot = '<span class="{}">{}</span>'.format(kind, '&#9679;' if kind != 'faint' else '&#9675;')
+		return dot + self.ui.slot('', CHIP_DOT_GAP) + escape(label).replace(' ', '&nbsp;')
+
+	def recent(self):
+		"""The names of the tabs in the order they were last pressed, the latest last; of the debugger"""
+		backend = self.ui.backend
+		recent = getattr(backend, 'strip_recent', None)
+		if recent is None:
+			recent = backend.strip_recent = []
+		return recent
+
+	def select_chip(self, item):
+		"""Selects a tab's configuration, which shows its output, and notes it as the one used last"""
+		recent = self.recent()
+		if item.name in recent:
+			recent.remove(item.name)
+		recent.append(item.name)
+		self.picker.select(item.id_ish)
+
+	def sessions_html(self, hidden, handlers):
+		"""The switcher's list: a row for each tab that did not fit, then the way to every configuration
+
+		A row is a tab: its dot, its name and its state, pressing it selects it (and brings its tab
+		back onto the bar, as the one used last), and its cross takes it off as a tab's cross does.
+		"""
+		ui = self.ui
+
+		def key(callback):
+			handlers[str(len(handlers))] = callback
+			return str(len(handlers) - 1)
+
+		name_width = max([len(item.name) for item, _, _ in hidden] + [len('All configurations…')]) * CH + 2.5
+		state_width = max(len(status) for _, status, _ in hidden) * CH + 1.5
+		rows = []
+		for item, status, _ in hidden:
+			label = self.dotted(status, item.name)
+			state = '<span class="menu-hint">{}</span>'.format(escape(status))
+			cross = ui.icon('chip-close', 'muted', drop=CHIP_CROSS_DROP)
+			select = key(partial(self.select_chip, item))
+			remove = key(partial(self.remove_chip, item))
+			rows.append('<div class="menu-row"><a href="{}" title="{}">{}{}</a><a href="{}" title="{}">{}</a></div>'.format(
+				select, escape('{} · {} · select'.format(item.name, status), quote=True), ui.slot(label, name_width), ui.slot(state, state_width, 'right'),
+				remove, escape('Remove {} from the bar'.format(item.name), quote=True), ui.slot(cross, 2.2, 'center')))
+		rows.append('<div class="menu-rule"></div>')
+		rows.append('<div class="menu-row"><a href="{}" title="Select run configuration">{}</a></div>'.format(
+			key(self.picker.show), ui.slot(ui.slot('', CH + CHIP_DOT_GAP) + 'All configurations…', name_width)))
+		return self.menu_document(''.join(rows))
+
+	def show_sessions(self, hidden):
+		handlers = {}
+		self.popup('sessions', self.sessions_html(hidden, handlers), handlers)
 
 	@staticmethod
 	def chip_label(name, length):
@@ -489,6 +806,9 @@ class Toolbar:
 
 	def select_tab(self, tab):
 		ui = self.ui
+		if tab == 'breakpoints' and ui.state.tab != 'breakpoints':
+			# where the page's back button returns to
+			ui.backend.breakpoints_return = ui.state.tab
 		group, _, index = tab.partition(':')
 		if group in ('console', 'terminal'):
 			panels = self.tab_panels(group)

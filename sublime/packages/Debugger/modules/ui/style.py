@@ -80,7 +80,17 @@ a { color: var(--foreground); text-decoration: none; }
 .toolbar.controls-cell { padding-right: $padrem; border-right: 1px solid $line; border-radius: 0 0.4rem 0 0; }
 .toolbar.joined { padding-left: $padrem; padding-right: $padrem; border-left: 1px solid $line; border-right: 1px solid $line; }
 .toolbar.continued { border-radius: 0; }
-.toolbar.strip { padding-right: 0.3rem; border-left: none; border-right: none; border-top: none; border-bottom: none; border-radius: 0; }
+.toolbar.strip { padding-right: 0.3rem; border-left: none; border-right: none; border-top: none; border-bottom: none; border-radius: 0; background-color: $strip; }
+.strip .cfg { background-color: var(--background); }
+.strip .cfg.active { background-color: color(var(--foreground) alpha(0.14)); }
+.strip .tool.primary { background-color: color(var(--foreground) alpha(0.12)); }
+.strip-title { font-weight: bold; }
+.menu { padding-top: 0.4rem; padding-bottom: 0.4rem; white-space: nowrap; }
+.menu-row { padding: 0.55rem 0.9rem; white-space: nowrap; }
+.menu-row a { color: var(--foreground); }
+.menu-hint { color: color(var(--foreground) alpha(0.6)); }
+.menu-row.off { color: color(var(--foreground) alpha(0.45)); }
+.menu-rule { height: 0; margin-top: 0.35rem; margin-bottom: 0.35rem; border-top: 1px solid $line; }
 .brand { color: color(var(--foreground) alpha(0.72)); }
 .picker { padding: 0.43rem 0.95rem; border: 1px solid color(var(--foreground) alpha(0.16)); border-radius: 0.4rem; background-color: color(var(--foreground) alpha(0.08)); font-weight: bold; }
 .cfg { padding: 0.43rem $chippadrem; border: 1px solid color(var(--foreground) alpha(0.16)); border-radius: 0.4rem; color: color(var(--foreground) alpha(0.72)); }
@@ -145,4 +155,7 @@ COLORS = {
 	'$line': 'color(var(--foreground) alpha(0.2))',
 	'$raised': 'color(var(--background) lightness(+ 2%))',
 	'$field': 'color(var(--background) lightness(+ 4%))',
+	# the fixed strip under the output: the background a shade towards the text, so the bar reads
+	# as a bar of its own and its chips, at the background colour, stand out of it
+	'$strip': 'color(var(--background) blend(var(--foreground) 93%))',
 }

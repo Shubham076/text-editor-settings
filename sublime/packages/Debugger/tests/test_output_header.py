@@ -138,16 +138,18 @@ class OutputHeaderTests(unittest.TestCase):
 		self.assertNotIn('strip continued', html)
 		self.assertNotIn('>Call Stack / Variables</a>', html)
 		self.assertIn('Back to call stack', html)
-		# the breakpoints view is an icon beside the settings, not a labelled button
-		self.assertIn('class="tool" title="Show breakpoints"', html)
+		# the breakpoints, the tasks and the settings are rows of the ⋮ menu at the far end
+		self.assertIn('class="tool" title="More: ', html)
+		self.assertNotIn('title="Show breakpoints"', html)
+		self.assertNotIn('title="Run a task"', html)
+		self.assertNotIn('title="Debugger settings"', html)
 		self.assertNotIn('>Breakpoints</a>', html)
 		self.assertLess(html.index('Back to call stack'), html.index('class="cfg more selector"'))
-		self.assertLess(html.index('class="cfg more selector"'), html.index('Show breakpoints'))
-		self.assertLess(html.index('Show breakpoints'), html.index('Debugger settings'))
-		# and before them the tasks of the project, which is what the picker is for configurations
-		self.assertIn('class="tool" title="Run a task"', html)
-		self.assertLess(html.index('class="cfg more selector"'), html.index('Run a task'))
-		self.assertLess(html.index('Run a task'), html.index('Show breakpoints'))
+		self.assertLess(html.index('class="cfg more selector"'), html.index('title="More: '))
+		values = [item[0] for item in ui.toolbar.more_items()]
+		self.assertEqual(values[0], 'stop-all')
+		self.assertEqual(values[-2:], ['breakpoints', 'settings'])
+		self.assertLess(values.index('tasks'), values.index('breakpoints'))
 		# the tab row is its own phantom above the output's first line, as on the other panels
 		tabs = tabs_set.update.call_args.args[0]
 		self.assertEqual(len(tabs), 1)

@@ -30,8 +30,14 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertEqual((point, layout), (0, self.sublime.LAYOUT_INLINE))
 		self.assertIn('toolbar joined strip', html)
 		self.assertIn('class="cfg more selector"', html)
-		self.assertIn('class="tool" title="Show breakpoints"', html)
-		self.assertIn('class="tool" title="Run a task"', html)
+		# the far end is the ⋮ menu alone; breakpoints and tasks are rows of it
+		self.assertIn('class="tool" title="More: ', html)
+		self.assertNotIn('title="Show breakpoints"', html)
+		self.assertNotIn('title="Run a task"', html)
+		# scroll to end and clear are always there, after the controls and before the ⋮
+		self.assertLess(html.index('title="Debug"'), html.index('title="Scroll to the end'))
+		self.assertLess(html.index('title="Scroll to the end'), html.index('title="Clear'))
+		self.assertLess(html.index('title="Clear'), html.index('title="More: '))
 		self.assertNotIn('class="tabs"', html)
 		# the call stack is where the back arrow leads, so its strip carries the brand mark instead
 		self.assertNotIn('Back to call stack', html)
@@ -45,14 +51,21 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertIn('Call stack', content[1][1])
 		self.assertIn('Variables', content[2][1])
 		self.assertTrue(all(item[3] == self.sublime.LAYOUT_INLINE for item in content))
-		# the breakpoints tab keeps the back arrow, and its two panes
+		# Breakpoints is a page of its own: the strip is the way back and its name, nothing of a
+		# session, and there is no tab row over its two panes
 		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
 		ui = self.make_ui(body=True, header_view=strip, layout='breakpoints')
 		ui.render()
 		strip_html = ui.phantoms.update.call_args.args[0][0][1]
-		self.assertIn('Back to call stack', strip_html)
-		self.assertIn('class="tool primary" title="Show breakpoints"', strip_html)
-		self.assertEqual([item[0] for item in ui.view_phantoms.update.call_args.args[0]], [2, 3, 4])
+		self.assertIn('title="Back to the debugger"', strip_html)
+		self.assertIn('<span class="strip-title">Breakpoints</span>', strip_html)
+		for absent in ('title="More: ', 'title="Run without the debugger"', 'title="Scroll to the end', 'class="cfg more selector"', 'Inline values'):
+			self.assertNotIn(absent, strip_html)
+		self.assertEqual([item[0] for item in ui.view_phantoms.update.call_args.args[0]], [3, 4])
+		# back goes to the tab the page was opened from, the call stack when there was none
+		self.backend.breakpoints_return = None
+		self.click(ui, strip_html, 'Back to the debugger')
+		self.backend.callstack.open.assert_called()
 
 	def test_dashboard_renders_toolbar_tabs_then_call_stack_beside_variables(self):
 		ui = self.make_ui(body=True)
@@ -295,13 +308,45 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertIn(icons.icon_data_uri('inline-values-off', ui.tint('faint'), size, 1.0, 0.0), bar)
 		self.click(ui, bar, 'Inline values: hidden · click to show')
 		self.assertIs(self.settings.inline_values, True)
-		# the fixed strip has it too, between the tasks and the breakpoints
+		# the fixed strip has it too, just before the ⋮, and the menu does not
 		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
 		ui = self.make_ui(body=True, header_view=self.make_strip(), layout='debugger')
 		ui.render()
 		strip = ui.phantoms.update.call_args.args[0][0][1]
-		self.assertLess(strip.index('title="Run a task"'), strip.index('title="Inline values: shown'))
-		self.assertLess(strip.index('title="Inline values: shown'), strip.index('title="Show breakpoints"'))
+		self.assertLess(strip.index('title="Inline values: shown'), strip.index('title="More: '))
+		values = [item[0] for item in ui.toolbar.more_items()]
+		self.assertNotIn('inline-values', values)
+		# stop all is the first row, there with nothing running too, but without an action
+		self.assertEqual(values[0], 'stop-all')
+		stop = ui.toolbar.more_items()[0]
+		self.assertEqual((stop[2], stop[4]), ('none running', None))
+		# the menu: one line a row with no headings, a rule between groups, the panel's colours
+		handlers = {}
+		html = ui.toolbar.more_html(ui.toolbar.more_items(), handlers)
+		self.assertEqual(html.count('class="menu-row"'), len(handlers))
+		self.assertEqual(html.count('class="menu-row off"'), 1)
+		self.assertEqual(html.count('class="menu-rule"'), 2)
+		self.assertNotIn('var(--background)', html)
+		self.assertNotIn('Esc to close', html)
+
+	def test_the_log_format_button_lists_the_formats_and_sets_the_setting(self):
+		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
+		ui = self.make_ui(body=True, header_view=self.make_strip(), layout='debugger')
+		self.settings.log_formatting = 'normal'
+		ui.render()
+		strip = ui.phantoms.update.call_args.args[0][0][1]
+		# on the strip, before inline values and the ⋮
+		self.assertLess(strip.index('title="Log format: normal · change"'), strip.index('title="Inline values'))
+		handlers = {}
+		toolbar = ui.toolbar
+		rows = [(label, hint, value == 'normal', (lambda value=value: toolbar.set_log_format(value)), 'log-' + value) for value, label, hint in toolbar.LOG_FORMATS]
+		html = toolbar.choice_html(rows, handlers)
+		self.assertEqual(len(handlers), 4)
+		self.assertEqual(html.count('&#10003;'), 1)
+		self.assertIn('<b>Normal</b>', html)
+		handlers['1']()
+		self.assertEqual(self.settings.log_formatting, 'compact')
+		self.assertEqual(toolbar.log_mode(), 'compact')
 
 	def test_breakpoints_control_is_global_and_marks_the_bottom_control_active(self):
 		ui = self.make_ui(body=True, layout='breakpoints')
@@ -431,8 +476,9 @@ class DashboardLayoutTests(unittest.TestCase):
 		ui = self.make_ui(body=True, header_view=strip, layout='breakpoints')
 		ui.render()
 		content = ui.view_phantoms.update.call_args.args[0]
-		self.assertEqual([item[0] for item in content], [2, 3, 4])
-		self.assertGreater(int(re.search(r'height:(\d+)px', content[1][1]).group(1)), 300)
+		# no tab row over the Breakpoints page: its panes start at once
+		self.assertEqual([item[0] for item in content], [3, 4])
+		self.assertGreater(int(re.search(r'height:(\d+)px', content[0][1]).group(1)), 300)
 
 	def test_dashboard_anchors_use_separate_header_and_content_rows(self):
 		self.view.size.return_value = 0
