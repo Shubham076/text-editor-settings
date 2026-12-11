@@ -9,14 +9,21 @@ import unicodedata
 import urllib.parse
 
 
+CELL_SPACER = '<span style="font-size: 0.3em;">&nbsp;</span>'
+
+
 class HtmlTableRenderer:
     """Helper to render Markdown tables as minihtml block elements with CJK support."""
 
     _HTML_LINE_BREAK_RE = re.compile(r'<br\s*/?\s*>', re.IGNORECASE)
     _EXPLICIT_LINE_BREAK = '\n'
+    _LINK_RE = re.compile(r'\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 
-    def __init__(self, max_width=100):
+    def __init__(self, max_width=100, pal=None):
         self.max_width = max_width
+        # with a palette (overlay/github.py) tables are drawn GitHub-style in
+        # the page's own font; without one, as a monospace grid
+        self.pal = pal
 
     def char_width(self, char):
         if unicodedata.combining(char):
@@ -217,6 +224,22 @@ class HtmlTableRenderer:
                     i = close + len(marker)
                     continue
 
+            if text[i] == '[':
+                link = self._LINK_RE.match(text, i)
+                if link:
+                    chars.extend(self._parse_inline_chars(
+                        link.group(1), styles | {('link', link.group(2))}))
+                    i = link.end()
+                    continue
+
+            if text.startswith('~~', i):
+                close = self._find_closing_marker(text, '~~', i + 2)
+                if close != -1:
+                    chars.extend(self._parse_inline_chars(
+                        text[i + 2:close], styles | {'del'}))
+                    i = close + 2
+                    continue
+
             marker = None
             if text.startswith('**', i):
                 marker = '**'
@@ -230,6 +253,14 @@ class HtmlTableRenderer:
                     chars.extend(self._parse_inline_chars(
                         text[i + len(marker):close], strong_styles))
                     i = close + len(marker)
+                    continue
+
+            if text[i] in '*_' and i + 1 < len(text) and not text[i + 1].isspace():
+                close = self._find_closing_marker(text, text[i], i + 1)
+                if close > i + 1 and not text.startswith(text[i] * 2, close):
+                    chars.extend(self._parse_inline_chars(
+                        text[i + 1:close], styles | {'em'}))
+                    i = close + 1
                     continue
 
             chars.append((text[i], styles))
@@ -252,8 +283,24 @@ class HtmlTableRenderer:
                 lines[-1].append((char, styles))
         return lines
 
+    def _styled_char_width(self, char, styles):
+        width = self.char_width(char)
+        if self.pal is not None:
+            # in the page's sans-serif font a code chip's monospace letters
+            # are wider than the average letter, and bold ones a little
+            if 'code' in styles:
+                return width * 1.3
+            if 'strong' in styles:
+                return width * 1.08
+        return width
+
     def _styled_line_width(self, chars):
-        return sum(self.char_width(c) for c, _ in chars)
+        width = sum(self._styled_char_width(c, st) for c, st in chars)
+        if self.pal is not None:
+            # each code chip adds its padding
+            width += 1.2 * sum(1 for i, (_, st) in enumerate(chars)
+                               if 'code' in st and (i == 0 or 'code' not in chars[i - 1][1]))
+        return width
 
     def _widest_styled_line_width(self, chars):
         return max(self._styled_line_width(line)
@@ -273,8 +320,8 @@ class HtmlTableRenderer:
         while remaining:
             display_width = 0
             end = 0
-            for end, (char, _) in enumerate(remaining, 1):
-                char_width = self.char_width(char)
+            for end, (char, char_styles) in enumerate(remaining, 1):
+                char_width = self._styled_char_width(char, char_styles)
                 if display_width + char_width > width:
                     end -= 1
                     break
@@ -312,10 +359,27 @@ class HtmlTableRenderer:
             if not run:
                 return
             content = html.escape(''.join(run), quote=True)
+            pal = self.pal
+            if pal is not None:
+                content = content.replace('  ', ' &nbsp;')
+            if 'del' in current_styles:
+                content = ''.join(c + '\u0336' if not c.isspace() else c for c in html.unescape(content))
+                content = html.escape(content, quote=False)
             if 'code' in current_styles:
-                content = f"<code>{content}</code>"
+                if pal is not None:
+                    from .github import inline_code_style
+                    content = '<code style="{}">{}</code>'.format(inline_code_style(pal), content)
+                else:
+                    content = f"<code>{content}</code>"
+            if 'em' in current_styles:
+                content = f"<em>{content}</em>"
             if 'strong' in current_styles:
                 content = f"<strong>{content}</strong>"
+            link = next((s[1] for s in current_styles if isinstance(s, tuple)), None)
+            if link is not None:
+                color = pal["link"] if pal is not None else "var(--accent)"
+                content = '<a href="{}" style="color: {}; text-decoration: none;">{}</a>'.format(
+                    html.escape(link, quote=True), color, content)
             parts.append(content)
             run.clear()
 
@@ -339,7 +403,77 @@ class HtmlTableRenderer:
         plain = frozenset()
         return ([(' ', plain)] * left + chars + [(' ', plain)] * right)
 
+    def render_github_table(self, parsed):
+        """A table as GitHub draws one, in the page's font.
+
+        Each cell is an inline-block of fixed width. minihtml stands
+        inline-blocks on one baseline and lays them out bottom-aligned, so
+        every cell of a row is given as many lines as the row's tallest
+        cell: then all are as tall, their text starts at the top and their
+        borders join up.
+        """
+        pal = self.pal
+        rows, separator_idx, alignments = parsed
+        display_rows = []
+        natural_widths = [3] * len(rows[0])
+        for i, row in enumerate(rows):
+            if i == separator_idx:
+                continue
+            styled_row = [self._parse_inline_chars(cell) for cell in row]
+            display_rows.append(styled_row)
+            for j, chars in enumerate(styled_row):
+                natural_widths[j] = max(natural_widths[j], int(self._widest_styled_line_width(chars) + 0.999))
+
+        col_widths = self._fit_column_widths(natural_widths, self.max_width)
+        char_px = pal["font_px"] * 0.9 * 0.56
+        col_px = [int(width * char_px + 6) for width in col_widths]
+        # The box is a full-width block, as the front matter's is: a
+        # shrink-to-fit (inline-block) box cuts its last row short. The last
+        # column takes the width left over, less some slack, since a row
+        # that comes out wider than the box wraps.
+        cell_extra = 2 * 13 + 1
+        spare = pal.get("content_px", 0) - 2 - 12 - sum(w + cell_extra for w in col_px)
+        if spare > 0:
+            total = sum(col_px)
+            col_px = [w + int(spare * w / total) for w in col_px]
+        rendered = []
+        for row_idx, styled_row in enumerate(display_rows):
+            header = row_idx == 0
+            wrapped = [self._wrap_styled_chars(chars, col_widths[j]) for j, chars in enumerate(styled_row)]
+            height = max(len(lines) for lines in wrapped)
+            cells = []
+            for j, lines in enumerate(wrapped):
+                lines = lines + [[]] * (height - len(lines))
+                body = '<br>'.join(self._render_inline_html(line) or '&nbsp;' for line in lines)
+                # minihtml leaves out an inline-block's vertical padding: thin
+                # lines above and below give the cell its padding instead
+                body = CELL_SPACER + '<br>' + body + '<br>' + CELL_SPACER
+                style = 'display: inline-block; width: {}px; padding: 0 13px;'.format(col_px[j])
+                if j:
+                    style += ' border-left: 1px solid {};'.format(pal["border"])
+                if alignments[j] in ('center', 'right'):
+                    style += ' text-align: {};'.format(alignments[j])
+                if header:
+                    style += ' font-weight: bold;'
+                cells.append('<span style="{}">{}</span>'.format(style, body))
+            # borders and stripes on the row, so cells of unequal height
+            # (an emoji, a code chip) cannot leave them ragged
+            row_style = ''
+            if not header:
+                row_style += 'border-top: 1px solid {};'.format(pal["border"])
+                if row_idx % 2 == 0:
+                    row_style += ' background-color: {};'.format(pal["subtle"])
+            rendered.append('<div style="{}">{}</div>'.format(row_style, ''.join(cells)))
+
+        return (
+            '<div class="markdown-preview-overlay-table" style="border: 1px solid {}; '
+            'border-radius: 6px; margin: 0 0 16px 0; font-size: 0.9em; line-height: 1.5;">'.format(
+                pal["border"]) + ''.join(rendered) + '</div>'
+        )
+
     def render_html_table(self, parsed):
+        if self.pal is not None:
+            return self.render_github_table(parsed)
         rows, separator_idx, alignments = parsed
         display_rows = []
         natural_widths = [3] * len(rows[0])
@@ -460,9 +594,9 @@ class HtmlTableRenderer:
         return '\n'.join(output)
 
 
-def render_markdown_tables_as_html(text, max_width):
+def render_markdown_tables_as_html(text, max_width, pal=None):
     """Scan markdown for table blocks and convert them to adaptive miniHTML tables."""
-    return HtmlTableRenderer(max_width=max_width).transform_markdown(text)
+    return HtmlTableRenderer(max_width=max_width, pal=pal).transform_markdown(text)
 
 
 def get_image_size(file_path):
@@ -816,6 +950,8 @@ def _flatten_code_box(code):
 
 
 _INLINE_CODE_RE = re.compile(r'<code(?: class="highlight")?>')
+# the text colour mdpopups gives a chip's words: the chip's own colour is used instead
+_INLINE_CODE_SPAN_RE = re.compile(r'<code(?: class="highlight")?>.*?</code>', re.S)
 
 
 def style_inline_code(html_text, style):
@@ -826,6 +962,7 @@ def style_inline_code(html_text, style):
     """
     if not style:
         return html_text
+    html_text = _INLINE_CODE_SPAN_RE.sub(lambda m: re.sub(r'</?span[^>]*>', '', m.group(0)), html_text)
     return _INLINE_CODE_RE.sub('<code class="highlight" style="{}">'.format(style), html_text)
 
 
@@ -847,7 +984,8 @@ def _default_copy_link(number):
     return '<a href="overlay:copy:{}" title="Copy to clipboard">Copy</a>'.format(number)
 
 
-def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_code_html, box_style=''):
+def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_code_html, box_style='',
+                        box_html=None):
     """Render every top-level fenced code block as a box with a copy button in its corner.
 
     minihtml cannot lay one element over another, so the button is the box's
@@ -894,13 +1032,14 @@ def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_cod
         language = info.split()[0].lstrip('{.').rstrip('}') if info else None
 
         # Blank lines around the one-line block keep Markdown from touching it.
-        output.extend([
-            '',
-            '<div class="markdown-preview-overlay-code" style="{}">'
-            '<div style="text-align: right;">{}</div>{}</div>'.format(
-                box_style, link_html(len(blocks)), _flatten_code_box(code_html(code, language).strip())),
-            '',
-        ])
+        highlighted = _flatten_code_box(code_html(code, language).strip())
+        if box_html is not None:
+            box = box_html(language, link_html(len(blocks)), highlighted)
+        else:
+            box = ('<div class="markdown-preview-overlay-code" style="{}">'
+                   '<div style="text-align: right;">{}</div>{}</div>').format(
+                box_style, link_html(len(blocks)), highlighted)
+        output.extend(['', box, ''])
         blocks.append(code)
         index = end + 1
 

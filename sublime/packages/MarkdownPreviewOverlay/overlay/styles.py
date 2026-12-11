@@ -37,7 +37,7 @@ a.markdown-preview-overlay-preview-icon {
     {{'background'|css('background-color')}}
 }
 .markdown-preview-overlay-document {
-    padding: 0.8rem 1.4rem 3rem 1.4rem;
+    padding: 0;
     line-height: 1.6;
     font-size: 1rem;
     {{'background'|css('background-color')}}

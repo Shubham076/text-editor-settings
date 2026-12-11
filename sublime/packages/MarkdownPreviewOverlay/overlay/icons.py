@@ -54,7 +54,96 @@ def _check_distance(x, y):
     return min(_segment(x, y, (5, 12.5), (10, 17.5)), _segment(x, y, (10, 17.5), (19.5, 7)))
 
 
-_SHAPES = {"copy": _copy_distance, "check": _check_distance}
+def _point(x, y, px, py):
+    return math.hypot(x - px, y - py)
+
+
+def _bang(x, y, top=8.0, bottom=12.5, dot=16.0):
+    # an exclamation mark, as in GitHub's alert icons
+    return min(_segment(x, y, (12, top), (12, bottom)), _point(x, y, 12, dot))
+
+
+def _note_distance(x, y):
+    return min(abs(math.hypot(x - 12, y - 12) - 9.5),
+               _segment(x, y, (12, 11), (12, 16.5)), _point(x, y, 12, 7.6))
+
+
+def _tip_distance(x, y):
+    # a light bulb: the glass (open below), its neck and the screw line
+    glass = abs(math.hypot(x - 12, y - 9.5) - 6.5) if y < 14.2 else 99.0
+    return min(
+        glass,
+        _segment(x, y, (7.4, 14.0), (9, 16.5)), _segment(x, y, (16.6, 14.0), (15, 16.5)),
+        _segment(x, y, (9, 16.5), (15, 16.5)), _segment(x, y, (9.5, 20), (14.5, 20)),
+    )
+
+
+def _important_distance(x, y):
+    return min(
+        _rrect(x, y, 2.5, 3, 21.5, 17.5, 2.5),
+        _segment(x, y, (6.5, 17.5), (6.5, 21.5)), _segment(x, y, (6.5, 21.5), (10.5, 17.5)),
+        _bang(x, y, 6.6, 10.6, 13.9),
+    )
+
+
+def _warning_distance(x, y):
+    return min(
+        _segment(x, y, (12, 3), (22, 20.5)), _segment(x, y, (22, 20.5), (2, 20.5)),
+        _segment(x, y, (2, 20.5), (12, 3)), _bang(x, y, 9, 13.5, 17),
+    )
+
+
+def _caution_distance(x, y):
+    points = [(8.3, 2.5), (15.7, 2.5), (21.5, 8.3), (21.5, 15.7),
+              (15.7, 21.5), (8.3, 21.5), (2.5, 15.7), (2.5, 8.3)]
+    edges = min(_segment(x, y, points[i], points[(i + 1) % 8]) for i in range(8))
+    return min(edges, _bang(x, y, 7.5, 12.5, 16.3))
+
+
+_SHAPES = {
+    "copy": _copy_distance, "check": _check_distance,
+    "note": _note_distance, "tip": _tip_distance, "important": _important_distance,
+    "warning": _warning_distance, "caution": _caution_distance,
+}
+
+
+def _rrect_signed(x, y, x0, y0, x1, y1, r):
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    qx = abs(x - cx) - ((x1 - x0) / 2 - r)
+    qy = abs(y - cy) - ((y1 - y0) / 2 - r)
+    return math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
+
+
+@lru_cache(maxsize=16)
+def checkbox_data_uri(checked, border, fill, mark, size):
+    """A GitHub task checkbox: an outlined rounded square, or a filled one with a check.
+
+    The box sits low in its image: an image stands on the text's baseline,
+    so this lines the box up with the capitals beside it.
+    """
+    colours = [tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in (border, fill, mark)]
+    pixel = 24.0 / size
+    rows = bytearray()
+    box = (3.0, 5.0, 21.0, 23.0)
+    for row in range(size):
+        rows.append(0)
+        y = (row + 0.5) * pixel
+        for column in range(size):
+            x = (column + 0.5) * pixel
+            d = _rrect_signed(x, y, *box, 4.0)
+            if checked:
+                inside = max(0.0, min(1.0, 0.5 - d / pixel))
+                tick = _segment(x, y, (7.5, 14.5), (10.8, 17.8))
+                tick = min(tick, _segment(x, y, (10.8, 17.8), (16.8, 10.6))) - 1.15
+                on_tick = max(0.0, min(1.0, 0.5 - tick / pixel)) * inside
+                rgb = [colours[1][i] + (colours[2][i] - colours[1][i]) * on_tick for i in range(3)]
+                alpha = inside
+            else:
+                ring = abs(d + 0.75) - 0.75
+                alpha = max(0.0, min(1.0, 0.5 - ring / pixel))
+                rgb = colours[0]
+            rows.extend((*(int(round(c)) for c in rgb), int(round(alpha * 255))))
+    return 'data:image/png;base64,' + base64.b64encode(_png(size, rows)).decode('ascii')
 
 
 def _png(size, rows):

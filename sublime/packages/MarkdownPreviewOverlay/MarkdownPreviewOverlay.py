@@ -24,11 +24,21 @@ from .overlay.styles import (
     ANNOTATION_HTML,
     ANNOTATION_RESERVED_WIDTH,
 )
-from .overlay.icons import icon_data_uri
+from .overlay.icons import checkbox_data_uri, icon_data_uri
+from .overlay.github import (
+    MARKDOWN_EXTENSIONS_FRONTMATTER,
+    code_box_html,
+    frontmatter_html,
+    inline_code_style,
+    normalize_list_indents,
+    page_style,
+    split_blockquotes,
+    palette,
+    style_html,
+)
 from .overlay.md_render import (
     add_code_copy_links,
     style_inline_code,
-    style_text_blocks,
     estimate_markdown_scroll_ratio,
     render_markdown_tables_as_html,
     resolve_markdown_image_paths,
@@ -465,6 +475,40 @@ class PreviewState(object):
         self.edit_control_mode = "inline"
         self.rendered_change_count = self.view.change_count()
 
+    def _palette(self):
+        """The GitHub-style colours and sizes, from the colour scheme and the view's width."""
+
+        style = self.view.style()
+        font_px = self.view.settings().get("font_size", 16)
+        if not isinstance(font_px, (int, float)) or font_px <= 0:
+            font_px = 16
+        pal = palette(style.get("background"), style.get("foreground"), font_px,
+                      blue=style.get("bluish"))
+        viewport_width = self.view.viewport_extent()[0]
+        # phantoms keep ~9px clear of the scrollbar; the page pads 1.6rem a side
+        pal["content_px"] = max(240.0, viewport_width - 10 - 2 * 1.6 * font_px)
+        return pal
+
+    def _table_columns(self, pal):
+        configured = sublime.load_settings(SETTINGS_NAME).get("table_max_width")
+        if isinstance(configured, int) and not isinstance(configured, bool) and configured > 0:
+            return configured
+        # in average characters of the table's font, less the cells' padding
+        return max(20, int(pal["content_px"] * 0.82 / (pal["font_px"] * 0.9 * 0.56)))
+
+    def _checkbox_uri(self, pal):
+        def uri(checked):
+            # drawn at twice the shown size so it stays sharp on retina screens
+            size = int(round(pal["font_px"] * 0.95 * 2))
+            return checkbox_data_uri(checked, pal["muted"],
+                                     pal["link"], pal["bg"] if pal["dark"] else "#ffffff", size)
+        return uri
+
+    def _alert_icon_uri(self, pal):
+        def uri(kind):
+            return icon_data_uri(kind, pal[kind], int(round(pal["font_px"] * 2)))
+        return uri
+
     def _render_preview_overlay(self):
         """Render the preview toolbar and document markdown phantoms below the folded document."""
         if not self.view.is_valid():
@@ -472,16 +516,14 @@ class PreviewState(object):
 
         self.view.erase_regions(ANNOTATION_KEY)
 
+        pal = self._palette()
         anchor = self.view.size()
         toolbar = (
-            '<a class="markdown-preview-overlay-toolbar-link" '
-            'href="overlay:edit" title="Edit source">'
-            '<div class="markdown-preview-overlay-toolbar">'
-            '<span class="markdown-preview-overlay-arrow">◀</span>'
-            '<span class="markdown-preview-overlay-label">✏️Edit source</span>'
-            '</div>'
-            '</a>'
-        )
+            '<div style="background-color: {subtle}; border: 1px solid {border}; border-radius: 6px; '
+            'padding: 0.3rem 0.8rem; margin: 0.4rem 1.6rem 0.2rem 1.6rem; font-size: 0.85rem; '
+            'font-family: system;"><a href="overlay:edit" title="Edit source" '
+            'style="color: {muted}; text-decoration: none;">◀&nbsp;&nbsp;Edit source</a></div>'
+        ).format(**pal)
         phantoms = [
             mdpopups.Phantom(
                 sublime.Region(anchor),
@@ -495,23 +537,35 @@ class PreviewState(object):
         ]
 
         markdown = self.view.substr(sublime.Region(0, self.view.size()))
+        meta = {}
+        if markdown.startswith("---"):
+            try:
+                meta, markdown = mdpopups.frontmatter.get_frontmatter(markdown)
+            except Exception:
+                meta = {}
+        markdown = split_blockquotes(normalize_list_indents(markdown))
         markdown, self.code_blocks = add_code_copy_links(
-            markdown, self._copy_link_html, self._code_html, self._code_box_style()
+            markdown, self._copy_link_html, self._code_html,
+            box_html=lambda language, link, code: code_box_html(pal, language, link, code),
         )
         file_name = self.view.file_name()
         if file_name and self._should_resolve_image_paths():
             max_img_width = self._get_image_max_width()
             markdown = resolve_markdown_image_paths(markdown, file_name, max_width=max_img_width)
-        max_width = self._get_table_max_width()
-        markdown = render_markdown_tables_as_html(markdown, max_width)
+        markdown = render_markdown_tables_as_html(markdown, self._table_columns(pal), pal)
 
-        # Converted here rather than by the phantom, so the inline code chips
-        # can be given their colours before Sublime sees the HTML.
+        # Converted here rather than by the phantom, so every element can be
+        # given its GitHub style inline before Sublime sees the HTML.
         try:
-            content = style_inline_code(mdpopups.md2html(self.view, markdown), self._inline_code_style())
-            content = style_text_blocks(content, "line-height: 1.75;")
+            content = mdpopups.md2html(self.view, MARKDOWN_EXTENSIONS_FRONTMATTER + markdown)
+            content = style_inline_code(content, inline_code_style(pal))
+            content = style_html(content, pal, self._checkbox_uri(pal), self._alert_icon_uri(pal),
+                                 first=not meta)
+            content = '<div style="{}">{}{}</div>'.format(
+                page_style(pal), frontmatter_html(meta, pal), content)
             is_markdown = False
-        except Exception:
+        except Exception as error:
+            _debug_log("rendering failed: {!r}".format(error))
             content, is_markdown = markdown, True
 
         phantoms.append(
@@ -741,37 +795,6 @@ class PreviewState(object):
 
         sublime.set_timeout(reset, 1500)
 
-    def _code_box_style(self):
-        """Inline style of a code block's box, as the stylesheet draws a plain `pre`.
-
-        Sublime applies no stylesheet rule to the box's raw HTML div, so its
-        colours are mixed here from the colour scheme.
-        """
-
-        style = self.view.style()
-        background = _hex_rgb(style.get("background"), (255, 255, 255))
-        foreground = _hex_rgb(style.get("foreground"), (0, 0, 0))
-        return (
-            "background-color: {}; border: 1px solid {}; border-radius: 6px; "
-            "padding: 0.4rem 0.5rem 0.9rem 1.1rem; margin: 1rem 0; line-height: 1.45;"
-        ).format(_mix(background, foreground, 0.07), _mix(background, foreground, 0.22))
-
-    def _inline_code_style(self):
-        """Inline style of an inline code chip: a borderless fill mixed from the colour scheme.
-
-        The fill is as tall as the chip's own line-height. Kept shorter than
-        the text's, it leaves a gap between the chips of two lines, and
-        between the two halves of a chip that wraps.
-        """
-
-        style = self.view.style()
-        background = _hex_rgb(style.get("background"), (255, 255, 255))
-        foreground = _hex_rgb(style.get("foreground"), (0, 0, 0))
-        return (
-            "background-color: {}; border-width: 0; border-radius: 0.35rem; "
-            "padding: 0 0.4rem; line-height: 1.15;"
-        ).format(_mix(background, foreground, 0.13))
-
     def _code_html(self, code, language):
         """The code of a fenced block, highlighted as mdpopups highlights a fence."""
 
@@ -796,7 +819,7 @@ class PreviewState(object):
         title = "Copied" if name == "check" else "Copy to clipboard"
         return (
             '<a href="overlay:copy:{}" title="{}">'
-            '<img style="width: 1.1rem; height: 1.1rem;" src="{}"></a>'
+            '<img style="width: 0.95rem; height: 0.95rem;" src="{}"></a>'
         ).format(number, title, uri)
 
     def update_control_placement(self):
@@ -850,20 +873,6 @@ class PreviewState(object):
 
 
 _states = {}
-
-
-def _hex_rgb(color, fallback):
-    try:
-        return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _mix(base, other, amount):
-    """`base` with `amount` (0..1) of `other` blended in, as #rrggbb."""
-    return "#" + "".join(
-        "{:02x}".format(int(round(b + (o - b) * amount))) for b, o in zip(base, other)
-    )
 
 
 def _state_for(view):
