@@ -85,6 +85,23 @@ def is_mermaid_view(view):
     return bool(name) and os.path.splitext(name)[1].lower() in EXTENSIONS
 
 
+def draw_png(backend, source, config, wanted=0.0):
+    """The diagram as (data uri, natural width, natural height, pixels per CSS pixel).
+
+    Drawn at RETINA x max_fit_zoom (more if `wanted` asks), so a fit or a resize up to that
+    zoom is only a new CSS size. Runs off the main thread.
+    """
+    if backend is None:
+        raise MissingRenderer()
+    if not source.strip():
+        raise RenderError("The file is empty: write a diagram, such as  flowchart LR; A --> B")
+    width, height = renderer.natural_size(backend, source, config)
+    scale = max(RETINA * _setting("max_fit_zoom", 2.0), wanted)
+    scale = min(scale, MAX_SIDE / max(1.0, width, height))
+    data = renderer.png(backend, source, config, width * scale, height * scale)
+    return ("data:image/png;base64," + base64.b64encode(data).decode("ascii"), width, height, scale)
+
+
 def render_config(view, background=None):
     """The renderer's config: the scheme's colours (on `background`, if given) and the gaps
     between a flowchart's boxes."""
@@ -175,6 +192,7 @@ class Preview(object):
         self.image = None            # (data uri, css width, css height)
         self.error = None
         self.busy = False
+        self.sharpening = False
         self.generation = 0
         self.rendered_change = -1
         self.viewport = None
@@ -304,7 +322,9 @@ class Preview(object):
     def open_fullscreen(self):
         if self.fullscreen or not self.source_view.is_valid():
             return
-        open_fullscreen(self.source_view)
+        current = self.image is not None and not self.busy and self.error is None \
+            and self.rendered_change == self.source_view.change_count()
+        open_fullscreen(self.source_view, image=self.image if current else None)
 
     def show_fullscreen(self):
         settings = self.view.settings()
@@ -317,8 +337,11 @@ class Preview(object):
         self.view.set_read_only(True)
         self.previewing = True
         self.zoom = None
+        if self.image is None and self.error is None:
+            self.request_render()
+        else:
+            self.rendered_change = self.source_view.change_count()
         self.draw()
-        self.request_render()
         self._watch_viewport()
 
     def close_fullscreen(self):
@@ -339,6 +362,8 @@ class Preview(object):
         if not self.previewing or self.source_text is not None:
             return
         current = self.zoom if self.zoom is not None else self.shown_zoom
+        if self.image:
+            current = self._shown(self.image[1:3])
         if how == "in":
             self.zoom = min(MAX_ZOOM, current * ZOOM_STEP)
         elif how == "out":
@@ -347,7 +372,7 @@ class Preview(object):
             self.zoom = 1.0
         else:
             self.zoom = None
-        self.request_render()
+        self.draw()
 
     def _watch_viewport(self):
         """Fit again when the view is resized; Sublime has no resize event, so look now and then."""
@@ -355,49 +380,46 @@ class Preview(object):
             return
         extent = self.view.viewport_extent()
         if self.viewport is not None and self.zoom is None and \
-                (abs(extent[0] - self.viewport[0]) > 4 or abs(extent[1] - self.viewport[1]) > 4):
-            self.request_render()
+                (abs(extent[0] - self.viewport[0]) > 2 or abs(extent[1] - self.viewport[1]) > 2):
+            self.draw()
         self.viewport = extent
-        sublime.set_timeout(self._watch_viewport, 500)
+        sublime.set_timeout(self._watch_viewport, 120)
 
     # rendering
 
-    def request_render(self):
+    # rendering: one PNG at a resolution good for any fit up to max_fit_zoom on a retina
+    # screen; fitting, resizing and full screen only change its CSS size (no new render)
+
+    def _fit(self, natural):
+        room_w, room_h = self._available()
+        shown = min(room_w / max(1.0, natural[0]), room_h / max(1.0, natural[1]), _setting("max_fit_zoom", 2.0))
+        return max(MIN_ZOOM, shown)
+
+    def _shown(self, natural):
+        return self.zoom if self.zoom is not None else self._fit(natural)
+
+    def request_render(self, scale=None):
         with self.lock:
             self.generation += 1
             generation = self.generation
         source = self._source()
         change = self.source_view.change_count()
         variables = self._variables()
-        room = self._available()
-        zoom = self.zoom
         mmdr = _mmdr()
         self.busy = True
         sublime.set_timeout(lambda: self.busy and generation == self.generation and self.draw(), 150)
+        wanted = max(scale or 0.0, RETINA * (self.zoom or 0.0))
 
         def work():
-            image, error, shown = None, None, zoom
+            image, error = None, None
             try:
-                if not mmdr:
-                    raise MissingRenderer()
-                if not source.strip():
-                    raise RenderError("The file is empty: write a diagram, such as  flowchart LR; A --> B")
-                width, height = renderer.natural_size(mmdr, source, variables)
-                if shown is None:
-                    shown = min(room[0] / width, room[1] / height, _setting("max_fit_zoom", 2.0))
-                    shown = max(MIN_ZOOM, shown)
-                css_w, css_h = width * shown, height * shown
-                scale = RETINA
-                if max(css_w, css_h) * scale > MAX_SIDE:
-                    scale = MAX_SIDE / max(css_w, css_h)
-                data = renderer.png(mmdr, source, variables, css_w * scale, css_h * scale)
-                image = ("data:image/png;base64," + base64.b64encode(data).decode("ascii"), css_w, css_h)
+                image = draw_png(mmdr, source, variables, wanted)
             except MissingRenderer:
                 sublime.set_timeout(lambda: (self.hide(), show_missing_popup(self.source_view)))
                 return
             except RenderError as e:
                 error = str(e)
-            except Exception as e:  # mmdr's output was not what we expect
+            except Exception as e:  # the renderer's output was not what we expect
                 error = "Could not render: {!r}".format(e)
 
             def apply():
@@ -407,7 +429,6 @@ class Preview(object):
                 self.error = error
                 if image is not None:
                     self.image = image
-                    self.shown_zoom = shown
                 self.rendered_change = change
                 self.draw()
             sublime.set_timeout(apply)
@@ -431,6 +452,8 @@ class Preview(object):
         if not self.previewing or not self.view.is_valid():
             return
         pal = self._palette()
+        if self.image:
+            self.shown_zoom = self._shown(self.image[1:3])
         percent = int(round((self.zoom if self.zoom is not None else self.shown_zoom) * 100))
         gap = "&nbsp;&nbsp;&nbsp;"
         sep = '{0}<span style="color: {1};">│</span>{0}'.format("&nbsp;&nbsp;&nbsp;", pal["border"])
@@ -479,14 +502,28 @@ class Preview(object):
                 '<b>Diagram error</b><br>{}</div>'
             ).format(pal["error_bg"], pal["error"], pal["fg"],
                      html.escape(self.error).replace("\n", "<br>"))
+        css_w = 0
         if self.image:
-            uri, w, h = self.image
-            body += '<img style="width: {:.0f}px; height: {:.0f}px;" src="{}">'.format(w, h, uri)
+            uri, nat_w, nat_h, raster = self.image
+            shown = self._shown((nat_w, nat_h))
+            css_w, css_h = nat_w * shown, nat_h * shown
+            body += '<img style="width: {:.0f}px; height: {:.0f}px;" src="{}">'.format(css_w, css_h, uri)
+            # zoomed past what the PNG holds: draw it again, sharper (this one stays meanwhile)
+            if shown * RETINA > raster * 1.05 and raster < MAX_SIDE / max(nat_w, nat_h) * 0.99 \
+                    and not self.busy and not self.sharpening:
+                # one render however many zoom steps come before it starts
+                self.sharpening = True
+
+                def sharpen():
+                    self.sharpening = False
+                    if self.previewing and self.view.is_valid() and self.image:
+                        self.request_render(self._shown(self.image[1:3]) * RETINA)
+                sublime.set_timeout(sharpen, 80)
         elif not self.error:
             body += '<div style="color: {}; padding: 1rem 0;">Rendering…</div>'.format(pal["muted"])
 
         # as wide as the view (or the picture, when zoomed past it), the picture centred in it
-        page = max(self._available()[0] + 24, self.image[1] if self.image else 0)
+        page = max(self._available()[0] + 24, css_w)
         content = (
             '<body id="mermaid-preview"><style>html, body {{ margin: 0; padding: 0; }}</style>'
             '{}<div style="width: {:.0f}px; text-align: center;">{}</div></body>'
@@ -621,14 +658,49 @@ def preview_for(view):
     return preview
 
 
-def open_fullscreen(source_view, source_text=None, title=None):
+def open_fullscreen(source_view, source_text=None, title=None, image=None):
     """The diagram alone in a full-screen window of its own; Back (or Escape) closes it.
     `source_text` is a fixed diagram (a Markdown block); without it, the file in `source_view`."""
     if source_view is None or not source_view.is_valid():
         return
-    if not _mmdr():
+    backend = _mmdr()
+    if not backend:
         show_missing_popup(source_view)
         return
+    if image is not None:
+        _open_fullscreen_window(source_view, source_text, title, image, None)
+        return
+    if source_view.id() in _opening:
+        return
+    # draw the picture first, so the window opens with it: no empty window, no "Rendering…",
+    # and no second render once the window has grown (fitting is only a new CSS size)
+    source = source_text if source_text is not None else \
+        source_view.substr(sublime.Region(0, source_view.size()))
+    config = render_config(source_view)
+    _opening.add(source_view.id())
+    sublime.status_message("Mermaid: opening full screen…")
+
+    def work():
+        try:
+            image, error = draw_png(backend, source, config), None
+        except (RenderError, MissingRenderer) as e:
+            image, error = None, str(e) or "the renderer is missing"
+        except Exception as e:
+            image, error = None, "Could not render: {!r}".format(e)
+
+        def opened():
+            _opening.discard(source_view.id())
+            if source_view.is_valid():
+                _open_fullscreen_window(source_view, source_text, title, image, error)
+        sublime.set_timeout(opened)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+_opening = set()
+
+
+def _open_fullscreen_window(source_view, source_text, title, image, error):
     sublime.run_command("new_window")
     window = sublime.active_window()
     window.set_sidebar_visible(False)
@@ -646,9 +718,10 @@ def open_fullscreen(source_view, source_text=None, title=None):
     if source_text is not None:
         view.settings().set(SOURCE_TEXT_SETTING, source_text)
     preview = Preview(view, source_view=source_view, fullscreen=True, source_text=source_text)
+    preview.image, preview.error = image, error
     _previews[view.id()] = preview
-    window.run_command("toggle_full_screen")
     preview.show_fullscreen()
+    window.run_command("toggle_full_screen")
 
 
 # --- for other packages: MarkdownPreviewOverlay draws ```mermaid blocks with these ---
@@ -675,6 +748,7 @@ def render_block(view, source, max_width, background=None, on_done=None):
     if backend is None:
         return {"missing": _renderer_name()}
     config = render_config(view, background)
+    full_config = render_config(view)
     key = (backend.name, backend.path, source, json.dumps(config, sort_keys=True), int(max_width))
     if key in _blocks:
         _blocks.move_to_end(key)
@@ -692,6 +766,7 @@ def render_block(view, source, max_width, background=None, on_done=None):
             data = renderer.png(backend, source, config, css_w * scale, css_h * scale)
             result = {"uri": "data:image/png;base64," + base64.b64encode(data).decode("ascii"),
                       "width": css_w, "height": css_h}
+
         except MissingRenderer:
             result = {"missing": _renderer_name()}
         except RenderError as e:
@@ -707,6 +782,13 @@ def render_block(view, source, max_width, background=None, on_done=None):
             if on_done is not None:
                 on_done()
         sublime.set_timeout(land)
+
+        # then its full-screen picture, on the page's colours, so full screen opens at once
+        if "uri" in result:
+            try:
+                draw_png(backend, source, full_config)
+            except Exception:
+                pass
 
     threading.Thread(target=work, daemon=True).start()
     return None
