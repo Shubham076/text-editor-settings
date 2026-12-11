@@ -460,8 +460,8 @@ class PreviewState(object):
 
         toolbar = (
             '<a class="markdown-preview-overlay-preview-icon" '
-            'href="overlay:preview" title="Preview Markdown">▣</a>'
-        )
+            'href="overlay:preview" title="Preview Markdown">{}</a>'
+        ).format(self._eye_img_html())
         phantom = mdpopups.Phantom(
             sublime.Region(0),
             toolbar,
@@ -835,13 +835,28 @@ class PreviewState(object):
         if desired != self.edit_control_mode:
             self._render_button()
 
+    def _eye_img_parts(self):
+        """The preview button's eye, in the scheme's cyan, drawn at twice its size for retina."""
+
+        style = self.view.style()
+        color = (style.get("cyanish") or style.get("foreground") or "#808080")[:7]
+        font_px = self.view.settings().get("font_size", 16)
+        if not isinstance(font_px, (int, float)) or font_px <= 0:
+            font_px = 16
+        px = int(round(font_px * 1.15))
+        return {"size": "{}px".format(px), "src": icon_data_uri("eye", color, px * 2)}
+
+    def _eye_img_html(self):
+        return '<img style="width: {size}; height: {size};" src="{src}">'.format(
+            **self._eye_img_parts())
+
     def _render_annotation(self):
         """Draw a Preview action at the right edge of the first line."""
 
         self.view.add_regions(
             ANNOTATION_KEY,
             [sublime.Region(0)],
-            annotations=[ANNOTATION_HTML],
+            annotations=[ANNOTATION_HTML.format(**self._eye_img_parts())],
             annotation_color="#aaa0",
             on_navigate=self.on_navigate
         )

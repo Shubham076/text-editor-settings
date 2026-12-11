@@ -30,10 +30,7 @@ a.markdown-preview-overlay-preview-icon {
     display: inline-block;
     padding: 0 0.15rem 0 0.1rem;
     margin-right: 0.1rem;
-    font-size: 1.15rem;
-    line-height: 1;
     text-decoration: none;
-    color: var(--cyanish);
     {{'background'|css('background-color')}}
 }
 .markdown-preview-overlay-document {
@@ -162,26 +159,16 @@ a.markdown-preview-overlay-preview-icon {
 ANNOTATION_HTML = """
 <body id="markdown-preview-overlay-control">
     <style>
-        html, body {
+        html, body {{
             margin: 0;
             padding: 0;
-        }
-        a.preview-link {
-            display: inline-block;
-            color: var(--cyanish);
-            font-weight: bold;
-            line-height: 1;
+        }}
+        a {{
             text-decoration: none;
-        }
-        span.preview-icon {
-            display: inline-block;
-            margin-left: -0.1rem;
-            margin-right: 0.3rem;
-            font-size: 1.1em;
-        }
+        }}
     </style>
-    <a class="preview-link" href="overlay:preview"><span class="preview-icon">▣</span>Preview</a>
+    <a href="overlay:preview" title="Preview Markdown"><img style="width: {size}; height: {size};" src="{src}"></a>
 </body>
 """
 
-ANNOTATION_RESERVED_WIDTH = 150.0
+ANNOTATION_RESERVED_WIDTH = 60.0

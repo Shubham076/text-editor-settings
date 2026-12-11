@@ -100,7 +100,22 @@ def _caution_distance(x, y):
     return min(edges, _bang(x, y, 7.5, 12.5, 16.3))
 
 
+def _eye_distance(x, y):
+    # Lucide's `eye`: a lens of two arcs from (2, 12) to (22, 12), rising 7
+    # units, its tips rounded off (radius 1.5), around a pupil of radius 3
+    rounding, offset = 1.5, 3.64
+    radius = 10.64 - rounding
+    across, along = abs(y - 12), abs(x - 12)
+    tip = math.sqrt(radius * radius - offset * offset)
+    if (along - tip) * offset > across * tip:
+        lens = math.hypot(across, along - tip)
+    else:
+        lens = math.hypot(across + offset, along) - radius
+    return min(abs(lens - rounding), abs(_point(x, y, 12, 12) - 3))
+
+
 _SHAPES = {
+    "eye": _eye_distance,
     "copy": _copy_distance, "check": _check_distance,
     "note": _note_distance, "tip": _tip_distance, "important": _important_distance,
     "warning": _warning_distance, "caution": _caution_distance,
