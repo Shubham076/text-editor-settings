@@ -1,4 +1,9 @@
 [
+    // Escape closes the Debugger strip's open menu (log formats, ⋮). Also in the Debugger's own
+    // keymap, but Terminus loads after it and sends escape to the shell; User loads last and wins
+    { "keys": ["escape"], "command": "debugger_prompt_cancel", "args": {"menu": true},
+        "context": [{ "key": "debugger.strip_menu", "operator": "equal", "operand": true }] },
+
     { "keys": ["super+shift+["], "command": "prev_view" },
     { "keys": ["super+shift+]"], "command": "next_view" },
 

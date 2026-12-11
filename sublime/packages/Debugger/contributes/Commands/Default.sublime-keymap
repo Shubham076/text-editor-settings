@@ -1,4 +1,24 @@
 [
+	// Escape closes a menu of the debugger's strip (the log formats, the ⋮ menu) wherever the focus is
+	{
+		"keys": ["escape"],
+		"command": "debugger_prompt_cancel",
+		"args": {"menu": true},
+		"context": [
+			{"key": "debugger.strip_menu", "operator": "equal", "operand": true},
+		]
+	},
+	// ctrl+c in a session's console (its output or its prompt) stops the session, as it would stop
+	// the program in a terminal; a terminal is a Terminus view, which sends ctrl+c to the program
+	{
+		"keys": ["ctrl+c"],
+		"command": "debugger_prompt_cancel",
+		"args": {"stop": true},
+		"context": [
+			{"key": "debugger.stoppable_console", "operator": "equal", "operand": true},
+			{"key": "setting.terminus_view", "operator": "not_equal", "operand": true},
+		]
+	},
 	// Escape in the debugger panel's prompt strip drops the prompt instead of hiding the panel
 	{
 		"keys": [

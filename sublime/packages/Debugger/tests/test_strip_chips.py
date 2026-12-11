@@ -42,7 +42,7 @@ class StripChipsTests(unittest.TestCase):
 		for part in html.split('<a href="')[1:]:
 			head = part.split('>', 1)[0]
 			css = head.split('class="', 1)[1].split('"', 1)[0]
-			if css.startswith('cfg') and css != 'cfg-cross':
+			if css.startswith('cfg') and css != 'cfg-cross' and 'format' not in css.split():
 				css = css.replace('cfg-name', 'cfg')
 				# the selector says what pressing it does after what it is about
 				chips.append((css, head.split('title="', 1)[1].split('"', 1)[0].replace(' · select run configuration', '')))
@@ -129,12 +129,12 @@ class StripChipsTests(unittest.TestCase):
 	def test_tabs_that_do_not_fit_go_into_the_switcher_least_recently_used_first(self):
 		names = ['ps-service-number-{}'.format(index) for index in range(8)]
 		items = self.configure(names, names[7], running=names)
-		self.strip_html(width=740)
+		self.strip_html(width=860)
 		# the second one was pressed last before the selection: it stays on the bar
 		self.ui.toolbar.picker.select = Mock()
 		self.ui.toolbar.select_chip(items[1])
 		self.ui.toolbar.select_chip(items[7])
-		html = self.strip_html(width=740)
+		html = self.strip_html(width=860)
 		chips = self.chips(html)
 		tabs = chips[:-1]
 		hidden = 8 - len(tabs)

@@ -339,11 +339,13 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertLess(strip.index('title="Log format: normal · change"'), strip.index('title="Inline values'))
 		handlers = {}
 		toolbar = ui.toolbar
-		rows = [(label, hint, value == 'normal', (lambda value=value: toolbar.set_log_format(value)), 'log-' + value) for value, label, hint in toolbar.LOG_FORMATS]
-		html = toolbar.choice_html(rows, handlers)
+		html = toolbar.log_formats_html(toolbar.log_mode(), handlers)
 		self.assertEqual(len(handlers), 4)
 		self.assertEqual(html.count('&#10003;'), 1)
 		self.assertIn('<b>Normal</b>', html)
+		# each format on a tile of its own, the hint on the line under the label
+		self.assertEqual(html.count('data:image/png'), 4)
+		self.assertIn('<div class="menu-hint">indented json</div>', html)
 		handlers['1']()
 		self.assertEqual(self.settings.log_formatting, 'compact')
 		self.assertEqual(toolbar.log_mode(), 'compact')

@@ -215,6 +215,9 @@ class PanelUI(Renderer):
 		self.palette = {key: style.get(key) or default for key, default in (('foreground', '#606060'), ('background', '#ffffff'))}
 		self.palette.update({key: meaning.get(key) or default for key, default in (('bluish', '#343e5e'), ('redish', '#9b362b'))})
 		self.palette['accent'] = meaning.get('accent') or self.palette['bluish']
+		# The scheme's green, yellow, purple and cyan, which the log formats' tiles and the ⋮ menu's
+		# icons are drawn in, the text colour where a scheme has none
+		self.palette.update({key: meaning.get(key) or self.palette['foreground'] for key in ('greenish', 'yellowish', 'purplish', 'cyanish')})
 		self.palette['selection'] = style.get('selection') or style.get('line_highlight') or 'color(var(--foreground) alpha(0.1))'
 		# The value of a variable or of a watch is in the colours the scheme gives a string and a
 		# number in a file, which are the ones the console writes a result in: a value reads the

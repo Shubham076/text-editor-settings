@@ -10,13 +10,16 @@ from .. import configurations, core, dap
 from ..settings import Settings
 from ..views.session_scope import root_of
 from .configuration_picker import ConfigurationPicker
-from .icons import icon_data_uri
+from .icons import icon_data_uri, tile_data_uri
 from .output_tabs import console_panels, terminal_panels
 from .state import session_status
 from .style import CH, CHIP_CROSS, CHIP_CROSS_DROP, CHIP_CROSS_GAP, CHIP_DOT_GAP, CHIP_GAP, CHIP_NAME, CHIP_PAD, CHIP_SHORT, DASHBOARDS, PAD, STRIP_END, TAB_NAME, TABS, TOOL, ZW
 
 if TYPE_CHECKING:
 	from .panel import PanelUI
+
+# the height of a menu's icons, of their 1rem square
+MENU_ICON_FIT = 0.82
 
 
 def short_names(names):
@@ -103,11 +106,11 @@ class Toolbar:
 		# The far end is one button, the menu of everything that is not about the program on screen
 		# (`more_items`): the room it frees is the chips'. Lit on the breakpoints tab, which it opens
 		# Inline values stays out of it, a toggle used while stepping and one click away
-		tail = ui.tool('log-format', 'Log format: {} · change'.format(self.log_mode()), self.show_log_formats)
+		tail, format_width = self.format_control()
 		tail += self.inline_values_tool()
 		tail += ui.tool('more', 'More: stop all, tasks, environment, breakpoints, settings', self.show_more, primary=ui.state.tab == 'breakpoints')
 		# a little over what the tools take: every slot is rounded to a whole pixel
-		tail_width = 3 * TOOL + 0.3
+		tail_width = format_width + 2 * TOOL + 0.3
 		width = ui.total - PAD - STRIP_END
 		cell = 'toolbar joined strip'
 		style = 'style="width:{}px;"'.format(ui.px(width))
@@ -147,6 +150,10 @@ class Toolbar:
 		items.append(('settings', 'Debugger settings…', '', 'Debugger', self.settings, 'settings'))
 		return items
 
+	# the colour of the scheme each row of the ⋮ menu has its icon in, while it has something to do;
+	# stop all is in the red of danger
+	MORE_HUES = {'tasks': 'greenish', 'environment': 'cyanish', 'breakpoints': 'redish', 'settings': 'purplish'}
+
 	def more_html(self, items, handlers):
 		"""The ⋮ menu: one line a row, its icon, its label and its hint, and a rule between groups
 
@@ -163,7 +170,8 @@ class Toolbar:
 				rows.append('<div class="menu-rule"></div>')
 			group = item_group
 			tone = 'disabled' if callback is None else 'danger' if value == 'stop-all' else 'default'
-			content = (ui.slot(self.menu_icon(icon, tone), 2.2) + ui.slot(escape(label), label_width)
+			hue = None if callback is None else self.MORE_HUES.get(value)
+			content = (ui.slot(self.menu_icon(icon, tone, ui.palette.get(hue) if hue else None), 2.2) + ui.slot(escape(label), label_width)
 				+ ui.slot('<span class="menu-hint">{}</span>'.format(escape(hint)), hint_width, 'right'))
 			if callback is None:
 				rows.append('<div class="menu-row off">{}</div>'.format(content))
@@ -185,16 +193,17 @@ class Toolbar:
 		html = ui.document('<div class="menu">{}</div>'.format(rows))
 		return html.replace('var(--background)', surface).replace('var(--foreground)', foreground)
 
-	def menu_icon(self, name, tone):
-		"""An icon beside a menu label, on the middle of its capitals
+	def menu_icon(self, name, tone, colour=None):
+		"""An icon beside a menu label, every one the same height and standing on the text's baseline
 
-		minihtml stands an image on the text's baseline, so a bar-sized icon centred in its square
-		rises above the word beside it. The menu draws its icons a little smaller (0.95rem) and two
-		grid units low in their square, which puts their middle where the capitals' middle is.
+		minihtml stands an image on the baseline and moves it for no css, so an icon centred on the
+		capitals can be no taller than they are, which reads small. The menu draws its icons a little
+		taller (`MENU_ICON_FIT` of a 1rem square) with their foot on the baseline instead: a touch
+		above the capitals' middle, the size of the text beside them.
 		"""
 		ui = self.ui
-		size = ui.px(0.95)
-		uri = icon_data_uri(name, ui.tint(tone), size * 2, 1.0, 2.0)
+		size = ui.px(1.0)
+		uri = icon_data_uri(name, colour or ui.tint(tone), size * 2, 1.0, fit=MENU_ICON_FIT)
 		return '<img class="icon" src="{}" style="width:{}px;height:{}px;">'.format(uri, size, size)
 
 	def show_more(self):
@@ -268,10 +277,39 @@ class Toolbar:
 		value = getattr(Settings, 'log_formatting', None)
 		return value if value in [mode for mode, _, _ in self.LOG_FORMATS] else 'normal'
 
+	# the colour of the scheme each format's tile is drawn in
+	LOG_HUES = {'normal': 'bluish', 'compact': 'greenish', 'fields': 'yellowish', 'pretty': 'purplish'}
+	# the tile's side in rem: the two lines of a row, the label and the hint under it
+	LOG_TILE = 2.0
+
 	def show_log_formats(self):
 		"""The log formats to pick from, the one in use ticked: the `log_formatting` setting"""
 		mode = self.log_mode()
-		self.show_choices('log-format', [(label, hint, value == mode, partial(self.set_log_format, value), 'log-' + value) for value, label, hint in self.LOG_FORMATS])
+		handlers = {}
+		self.popup('log-format', self.log_formats_html(mode, handlers), handlers)
+
+	def log_formats_html(self, mode, handlers):
+		"""The log formats, a row of two lines each: a tile in the format's colour, the label and the hint under it
+
+		The tile is one picture of the height of the two lines: an image and a block of text both
+		stand on the line's bottom in minihtml, so it is beside the two of them without moving. The
+		one in use has its label bold and a tick in its colour; no row has a fill.
+		"""
+		ui = self.ui
+		size = ui.px(self.LOG_TILE)
+		label_width = max(max(len(label), len(hint)) for _, label, hint in self.LOG_FORMATS) * CH + 1.5
+		html = []
+		for value, label, hint in self.LOG_FORMATS:
+			colour = ui.palette.get(self.LOG_HUES[value]) or ui.palette['foreground']
+			tile = '<img class="icon" src="{}" style="width:{}px;height:{}px;">'.format(tile_data_uri('log-' + value, colour, size * 2), size, size)
+			chosen = value == mode
+			text = '<div>{}</div><div class="menu-hint">{}</div>'.format('<b>{}</b>'.format(label) if chosen else label, escape(hint))
+			tick = '<div style="color:{};">&#10003;</div><div>&nbsp;</div>'.format(colour) if chosen else ''
+			key = str(len(handlers))
+			handlers[key] = partial(self.set_log_format, value)
+			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}</a></div>'.format(key, escape(label, quote=True),
+				ui.slot(tile, self.LOG_TILE + 0.9), ui.slot(text, label_width), ui.slot(tick, 1.5, 'right')))
+		return self.menu_document(''.join(html))
 
 	def set_log_format(self, mode):
 		"""Sets `log_formatting`, which the consoles follow from their next line, and the terminal on screen too
@@ -360,6 +398,20 @@ class Toolbar:
 	def leave_breakpoints(self):
 		"""Back to the tab the Breakpoints page was opened from, the call stack when it is not known"""
 		self.select_tab(getattr(self.ui.backend, 'breakpoints_return', None) or 'debugger')
+
+	def format_control(self):
+		"""The button of the log formats, and its width in rem: ≡, Format and a ▾
+
+		A chip as the environment's is, so it reads as a menu to pick from and not a tool that acts.
+		"""
+		ui = self.ui
+		mode = self.log_mode()
+		size = ui.px(1.0)
+		uri = icon_data_uri('format', ui.tint('default'), size * 2, 1.0, fit=MENU_ICON_FIT)
+		icon = '<img class="icon" src="{}" style="width:{}px;height:{}px;">'.format(uri, size, size)
+		content = ZW + icon + ui.slot('', CHIP_DOT_GAP) + 'Format' + ui.slot('', CHIP_DOT_GAP) + ui.icon('caret-down', 'primary')
+		html = ui.link(content, self.show_log_formats, 'Log format: {} · change'.format(mode), 'cfg more format') + ui.slot('', CHIP_GAP)
+		return html, 2 * CHIP_PAD + 1.0 + CHIP_DOT_GAP + len('Format') * CH + CHIP_DOT_GAP + 0.8 + 0.15 + CHIP_GAP
 
 	def environment_control(self):
 		"""The environment `${environment:NAME}` is looked up in, which opens the list of them, and its width in rem

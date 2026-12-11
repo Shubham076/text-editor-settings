@@ -11,7 +11,7 @@ import zlib
 # Icon sizes in rem, measured from the mockups (toolbar icons 24px, tree chevrons 16px, ...).
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
-	'chevron': 0.8, 'down': 0.8, 'up': 0.8, 'plus': 1.0, 'minus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
+	'chevron': 0.8, 'down': 0.8, 'caret-down': 0.8, 'format': 1.0, 'up': 0.8, 'plus': 1.0, 'minus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
 	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2, 'more': 1.2, 'environment': 1.2, 'back-inline': 1.0, 'log-format': 1.2, 'log-normal': 1.2, 'log-compact': 1.2, 'log-fields': 1.2, 'log-pretty': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
@@ -58,6 +58,10 @@ ICONS = {
 	'out': (('poly', ((6, 15), (12, 9), (18, 15)), False),),  # step out leaves the frame: upward chevron
 	'chevron': (('poly', ((9, 18), (15, 12), (9, 6)), False),),
 	'down': (('poly', ((6, 9), (12, 15), (18, 9)), False),),
+	# a filled ▾, of a button that opens a list to pick from (the log formats)
+	'caret-down': (('solid', ((7, 10), (17, 10), (12, 15.5))),),
+	# ≡ with its lines flush left and of three lengths: the log format button
+	'format': (('line', (4, 6), (20, 6)), ('line', (4, 12), (16, 12)), ('line', (4, 18), (12, 18))),
 	'up': (('poly', ((18, 15), (12, 9), (6, 15)), False),),
 	'plus': (('line', (12, 5), (12, 19)), ('line', (5, 12), (19, 12))),
 	'minus': (('line', (5, 12), (19, 12)),),  # takes one away: a watched expression
@@ -276,8 +280,19 @@ def _png(width, height, rows):
 		+ chunk(b'IDAT', zlib.compress(bytes(rows), 9)) + chunk(b'IEND', b''))
 
 
+@lru_cache(maxsize=None)
+def _extent(name):
+	"""The highest and lowest point, and the width, of `name`, its stroke included, in its 24-unit square"""
+	shapes, stroke = ICONS[name], STROKES.get(name, STROKE)
+	inked = [(x / 4, y / 4) for y in range(97) for x in range(97) if _icon_coverage(shapes, x / 4, y / 4, 0.25, stroke) > 0.5]
+	if not inked:
+		return 0.0, 24.0, 24.0
+	xs, ys = [x for x, _ in inked], [y for _, y in inked]
+	return min(ys), max(ys), max(xs) - min(xs)
+
+
 @lru_cache(maxsize=256)
-def icon_data_uri(name, color, size, alpha=1.0, drop=0.0):
+def icon_data_uri(name, color, size, alpha=1.0, drop=0.0, fit=0.0):
 	"""PNG data URI of `name` drawn in `color` (#rrggbb) at `size` device pixels square
 
 	`drop` draws the shape that many grid units lower in its square. minihtml stands an image on
@@ -288,6 +303,16 @@ def icon_data_uri(name, color, size, alpha=1.0, drop=0.0):
 	stroke = STROKES.get(name, STROKE)
 	rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
 	zoom = TOOL_ZOOM if name in TOOL_ICONS else 1.0
+	if fit:
+		# every icon the same height, `fit` of its square, and a flat one (the dashes of compact) as
+		# wide as it may be instead, a unit inside each side. The foot of the square is the baseline
+		# of the text beside it, as low as minihtml lets an image go
+		top, bottom, width = _extent(name)
+		zoom = min(fit * 24 / max(1.0, bottom - top), 22 / max(1.0, width))
+		# its middle on the capitals' middle, a little over a third of the square up from its foot,
+		# unless that would take it past the foot: a tall one stands on it instead
+		lowest = 23.5 - (12 + (bottom - 12) * zoom)
+		drop = min(lowest, 15.4 - (12 + ((top + bottom) / 2 - 12) * zoom)) / zoom
 	pixel = 24 / size / zoom
 	origin = 12 - 12 / zoom
 	rows = bytearray()
@@ -297,6 +322,40 @@ def icon_data_uri(name, color, size, alpha=1.0, drop=0.0):
 		for column in range(size):
 			coverage = _icon_coverage(shapes, origin + (column + 0.5) * pixel, y, pixel, stroke)
 			rows.extend((*rgb, int(round(coverage * alpha * 255))))
+	return 'data:image/png;base64,' + base64.b64encode(_png(size, size, rows)).decode('ascii')
+
+
+# A tile under an icon: a rounded square washed with the icon's colour and edged in it, the icon
+# smaller in its middle. One picture, as a bordered box in minihtml joins badly to what is beside it
+TILE_FILL = 0.16
+TILE_EDGE = 0.42
+TILE_GLYPH = 0.62
+TILE_SHAPE = ('srect', 1.0, 1.0, 23.0, 23.0, 5.0)
+TILE_BORDER = ('rrect', 1.0, 1.0, 23.0, 23.0, 5.0)
+
+
+@lru_cache(maxsize=64)
+def tile_data_uri(name, color, size, drop=0.0):
+	"""PNG data URI of `name` in `color` on a tile of the same colour, `size` device pixels square
+
+	`drop` lowers the whole tile by that many grid units, as `icon_data_uri` lowers an icon.
+	"""
+	shapes = ICONS[name]
+	stroke = STROKES.get(name, STROKE)
+	rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+	pixel = 24 / size
+	rows = bytearray()
+	for row in range(size):
+		rows.append(0)
+		y = (row + 0.5) * pixel - drop
+		for column in range(size):
+			x = (column + 0.5) * pixel
+			fill = _icon_coverage((TILE_SHAPE,), x, y, pixel, 0.0) * TILE_FILL
+			edge = _icon_coverage((TILE_BORDER,), x, y, pixel, 1.0) * TILE_EDGE
+			# the glyph a little bolder than its scale makes it, so it holds its own on the wash
+			glyph = _icon_coverage(shapes, 12 + (x - 12) / TILE_GLYPH, 12 + (y - 12) / TILE_GLYPH, pixel / TILE_GLYPH, stroke * 1.15)
+			ground = edge + (1 - edge) * fill
+			rows.extend((*rgb, int(round((glyph + (1 - glyph) * ground) * 255))))
 	return 'data:image/png;base64,' + base64.b64encode(_png(size, size, rows)).decode('ascii')
 
 

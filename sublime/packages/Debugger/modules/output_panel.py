@@ -675,6 +675,22 @@ class OutputPanelEventListener(sublime_plugin.EventListener):
 		if not key.startswith('debugger.'):
 			return None
 
+		# a menu of the strip is open, wherever the focus is: escape closes it, which Sublime does
+		# itself only while the strip it opens over has the focus, and the strip hands it straight on
+		if key == 'debugger.strip_menu':
+			from .ui.toolbar import OPEN_POPUP
+			target = OPEN_POPUP.get('view')
+			is_open = bool(target is not None and target.is_valid() and target.is_popup_visible())
+			return is_open == bool(operand) if operator == sublime.OP_EQUAL else is_open != bool(operand)
+
+		# the console of a session that can be stopped has the focus, its output or its prompt:
+		# ctrl+c stops it, as it would the program in a terminal (Terminus has its own ctrl+c)
+		if key == 'debugger.stoppable_console':
+			panel = OutputPanel.from_view.get(view) or OutputPanel.from_input_view.get(view)
+			session = getattr(panel, 'session', None)
+			stoppable = bool(session is not None and session.is_stoppable)
+			return stoppable == bool(operand) if operator == sublime.OP_EQUAL else stoppable != bool(operand)
+
 		if panel := OutputPanel.from_view.get(view):
 			return panel.on_query_context(key, operator, operand, match_all)
 
@@ -689,8 +705,23 @@ class OutputPanelEventListener(sublime_plugin.EventListener):
 
 
 class DebuggerPromptCancelCommand(sublime_plugin.TextCommand):
-	'''Escape in a prompt strip: drops the pending prompt and returns focus to the output'''
+	'''Escape in a prompt strip: drops the pending prompt and returns focus to the output
 
-	def run(self, edit: sublime.Edit):
+	With `menu`, escape while a menu of the strip is open: closes it, whichever view has the focus.
+	With `stop`, ctrl+c in a session's console: stops that session and the ones it belongs with.
+	'''
+
+	def run(self, edit: sublime.Edit, menu: bool = False, stop: bool = False):
+		if menu:
+			close_strip_popup()
+			return
+		if stop:
+			panel = OutputPanel.from_view.get(self.view) or OutputPanel.from_input_view.get(self.view)
+			if session := getattr(panel, 'session', None):
+				root = session
+				while root.parent:
+					root = root.parent
+				panel.debugger.stop(root)
+			return
 		if panel := OutputPanel.from_input_view.get(self.view) or OutputPanel.from_view.get(self.view):
 			panel.cancel_prompt()
