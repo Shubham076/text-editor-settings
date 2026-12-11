@@ -1,0 +1,40 @@
+{
+    // What draws the diagrams:
+    //   "mmdc": the official Mermaid CLI, mermaid.js in headless Chrome: the same
+    //           pictures as mermaid.live, about a second per render.
+    //           npm install -g @mermaid-js/mermaid-cli
+    //   "mmdr": native Rust, no browser, a few hundred milliseconds. Its own layout,
+    //           which is not yet as tidy as mermaid.js's (edges can detour or meet
+    //           at a box's corner).  cargo install mermaid-rs-renderer
+    "renderer": "mmdc",
+
+    // Where mmdc is, when it is not on PATH or under ~/.nvm. Empty: look there.
+    "mmdc_path": "",
+
+    // The Chrome mmdc drives. Empty: puppeteer's own downloads in ~/.cache/puppeteer,
+    // else Google Chrome in /Applications.
+    "chrome_path": "",
+
+    // Where mmdr is, when it is not on PATH, in ~/.cargo/bin, /opt/homebrew/bin,
+    // /usr/local/bin or ~/.local/bin. Empty: look in those places.
+    "mmdr_path": "",
+
+    // The eye at the right of a .mmd file's first line, which opens the preview.
+    "show_preview_button": true,
+
+    // The diagram's text: the family mmdr looks up among the system's fonts, and its size in pixels.
+    "font_family": "Helvetica Neue, Helvetica, Arial, sans-serif",
+    "font_size": 14,
+
+    // The gaps between a flowchart's boxes, in pixels: side by side (node) and from one
+    // rank to the next (rank). mmdr's own 50 and 50 make it loop edges around tight boxes
+    // and stack their labels; a diagram's %%{init}%% line can still set its own.
+    "node_spacing": 70,
+    "rank_spacing": 90,
+
+    // Fitting never enlarges a small diagram past this zoom.
+    "max_fit_zoom": 2.0,
+
+    // "Save as PNG" draws the diagram at this multiple of its natural size.
+    "export_scale": 2.0
+}

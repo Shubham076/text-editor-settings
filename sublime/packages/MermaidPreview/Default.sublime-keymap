@@ -1,0 +1,16 @@
+[
+    // while a diagram is shown: + and - zoom, 0 fits, Escape goes back to the source (or out of full screen)
+    { "keys": ["+"], "command": "mermaid_preview_zoom", "args": { "how": "in" },
+      "context": [{ "key": "setting.mermaid_preview.mode" }] },
+    { "keys": ["="], "command": "mermaid_preview_zoom", "args": { "how": "in" },
+      "context": [{ "key": "setting.mermaid_preview.mode" }] },
+    { "keys": ["-"], "command": "mermaid_preview_zoom", "args": { "how": "out" },
+      "context": [{ "key": "setting.mermaid_preview.mode" }] },
+    { "keys": ["0"], "command": "mermaid_preview_zoom", "args": { "how": "fit" },
+      "context": [{ "key": "setting.mermaid_preview.mode" }] },
+    { "keys": ["1"], "command": "mermaid_preview_zoom", "args": { "how": "actual" },
+      "context": [{ "key": "setting.mermaid_preview.mode" }] },
+    { "keys": ["escape"], "command": "mermaid_preview_back",
+      "context": [{ "key": "setting.mermaid_preview.mode" }, { "key": "panel_visible", "operand": false },
+                  { "key": "overlay_visible", "operand": false }, { "key": "popup_visible", "operand": false }] }
+]

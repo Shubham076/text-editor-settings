@@ -1,0 +1,15 @@
+[
+    { "caption": "Mermaid: Toggle Preview", "command": "mermaid_preview_toggle" },
+    { "caption": "Mermaid: Full Screen Preview", "command": "mermaid_preview_fullscreen" },
+    { "caption": "Mermaid: Zoom In", "command": "mermaid_preview_zoom", "args": { "how": "in" } },
+    { "caption": "Mermaid: Zoom Out", "command": "mermaid_preview_zoom", "args": { "how": "out" } },
+    { "caption": "Mermaid: Zoom to Fit", "command": "mermaid_preview_zoom", "args": { "how": "fit" } },
+    { "caption": "Mermaid: Actual Size", "command": "mermaid_preview_zoom", "args": { "how": "actual" } },
+    { "caption": "Mermaid: Save as PNG", "command": "mermaid_preview_export_png" },
+    { "caption": "Mermaid: Copy as SVG", "command": "mermaid_preview_copy_svg" },
+    {
+        "caption": "Preferences: Mermaid Preview Settings",
+        "command": "edit_settings",
+        "args": { "base_file": "${packages}/MermaidPreview/MermaidPreview.sublime-settings", "default": "{\n\t$0\n}\n" }
+    }
+]
