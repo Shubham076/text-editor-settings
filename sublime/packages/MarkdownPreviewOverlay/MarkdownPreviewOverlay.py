@@ -2,6 +2,7 @@
 Render Markdown as an editor-native overlay with mdpopups.
 """
 
+import html
 import os
 import sys
 import threading
@@ -267,6 +268,8 @@ class PreviewState(object):
         self.code_blocks = []
         self.copied_block = None
         self.copy_generation = 0
+        self.diagrams = {}          # block number -> its ```mermaid source
+        self.diagram_generation = 0
         self.refresh_lock = threading.Lock()
 
     def _get_file_mtime(self):
@@ -544,9 +547,11 @@ class PreviewState(object):
             except Exception:
                 meta = {}
         markdown = split_blockquotes(normalize_list_indents(markdown))
+        self.diagrams = {}
         markdown, self.code_blocks = add_code_copy_links(
             markdown, self._copy_link_html, self._code_html,
             box_html=lambda language, link, code: code_box_html(pal, language, link, code),
+            diagram_html=lambda code, number, box: self._diagram_html(pal, code, number, box),
         )
         file_name = self.view.file_name()
         if file_name and self._should_resolve_image_paths():
@@ -766,8 +771,71 @@ class PreviewState(object):
             self.view.run_command("markdown_preview_overlay_refresh")
         elif href.startswith("overlay:copy:"):
             self._copy_code_block(href[len("overlay:copy:"):])
+        elif href.startswith("overlay:mermaid-full:"):
+            api = _mermaid_api()
+            code = self.diagrams.get(int(href.rsplit(":", 1)[1]))
+            if api is not None and code is not None:
+                name = os.path.basename(self.view.file_name() or "Markdown")
+                api.open_fullscreen(self.view, source_text=code, title="{} — diagram".format(name))
+        elif href == "overlay:mermaid-install":
+            api = _mermaid_api()
+            if api is not None:
+                api.show_missing_popup(self.view)
         else:
             _open_link(self.view, href)
+
+    def _diagram_html(self, pal, code, number, box):
+        """A ```mermaid block drawn by the MermaidPreview package, with a full-screen button.
+
+        Before drawing, both have to be there: without the package the block stays code;
+        without its renderer (mmdc or mmdr) it stays code under a line that says so.
+        """
+        api = _mermaid_api()
+        if api is None:
+            return box
+        available, missing = api.availability()
+        if not available:
+            return self._diagram_note(pal, "{} isn't installed: showing the diagram's source".format(
+                missing), "overlay:mermaid-install") + box
+        self.diagrams[number] = code
+        room = max(120.0, pal.get("content_px", 600) - 2 - 2 * 16)
+        result = api.render_block(self.view, code, room, background=pal["subtle"],
+                                  on_done=self._diagram_landed)
+        if result is not None and "missing" in result:
+            return self._diagram_note(pal, "{} isn't installed: showing the diagram's source".format(
+                result["missing"]), "overlay:mermaid-install") + box
+        if result is not None and "error" in result:
+            first = result["error"].splitlines()[0] if result["error"] else "Diagram error"
+            return self._diagram_note(pal, "Diagram error: " + first, None) + box
+        style = self.view.style()
+        color = (style.get("purplish") or pal["muted"])[:7]
+        full = ('<a href="overlay:mermaid-full:{}" title="Full screen" style="text-decoration: none;">'
+                '<img style="width: 0.95rem; height: 0.95rem;" src="{}"></a>').format(
+            number, api.fullscreen_icon_uri(color, 36))
+        if result is None:
+            inner = ('<div style="color: {}; text-align: center; padding: 1.2rem 0; font-family: system;">'
+                     'Drawing diagram…</div>').format(pal["muted"])
+        else:
+            inner = ('<div style="text-align: center;"><img style="width: {:.0f}px; height: {:.0f}px;" '
+                     'src="{}"></div>').format(result["width"], result["height"], result["uri"])
+        return code_box_html(pal, "mermaid", full, inner)
+
+    def _diagram_note(self, pal, text, href):
+        text = html.escape(text)
+        if href:
+            text = '<a href="{}" style="color: {}; text-decoration: none;">{}</a>'.format(href, pal["link"], text)
+        return ('<div style="color: {}; font-size: 0.85em; margin: 0 0 0.3rem 0; font-family: system;">{}</div>'
+                ).format(pal["muted"], text)
+
+    def _diagram_landed(self):
+        """A diagram finished drawing: show it (once for diagrams that land together)."""
+        self.diagram_generation += 1
+        generation = self.diagram_generation
+
+        def redraw():
+            if generation == self.diagram_generation and self.previewing and self.view.is_valid():
+                self._render_preview_overlay()
+        sublime.set_timeout(redraw, 30)
 
     def _copy_code_block(self, number):
         """Put the code of the numbered fenced block on the clipboard."""
@@ -888,6 +956,14 @@ class PreviewState(object):
 
 
 _states = {}
+
+
+def _mermaid_api():
+    """The MermaidPreview package's module, when Sublime has it loaded (None otherwise)."""
+    module = sys.modules.get("MermaidPreview.mermaid_preview")
+    if module is None or not hasattr(module, "render_block"):
+        return None
+    return module
 
 
 def _state_for(view):

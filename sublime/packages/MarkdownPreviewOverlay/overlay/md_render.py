@@ -985,7 +985,7 @@ def _default_copy_link(number):
 
 
 def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_code_html, box_style='',
-                        box_html=None):
+                        box_html=None, diagram_html=None):
     """Render every top-level fenced code block as a box with a copy button in its corner.
 
     minihtml cannot lay one element over another, so the button is the box's
@@ -994,6 +994,9 @@ def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_cod
     code (``code_html(code, language)``). Returns the new markdown and the
     code of each block, in order. Fences inside lists or quotes are left to
     Markdown, since raw HTML is only a block at the top level.
+
+    ``diagram_html(code, N, box)``, when given, is offered each ```mermaid block
+    and returns the HTML to show for it: a drawn diagram, or ``box`` to keep the code.
     """
     lines = text.split('\n')
     output = []
@@ -1039,6 +1042,8 @@ def add_code_copy_links(text, link_html=_default_copy_link, code_html=_plain_cod
             box = ('<div class="markdown-preview-overlay-code" style="{}">'
                    '<div style="text-align: right;">{}</div>{}</div>').format(
                 box_style, link_html(len(blocks)), highlighted)
+        if diagram_html is not None and (language or '').lower() == 'mermaid':
+            box = diagram_html(code, len(blocks), box)
         output.extend(['', box, ''])
         blocks.append(code)
         index = end + 1
