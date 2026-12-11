@@ -289,6 +289,10 @@ def build_theme(scheme, name, kind, ui_colors):
         # neutral shade, a step stronger; active gets more accent so the two never meet.
         "hover": mix(panel, fg, 0.18 if kind == "light" else 0.16),
         "active": mix(panel, accent, 0.28 if kind == "light" else 0.32),
+        # Markdown previews: the ground under code spans, code blocks and a table's
+        # heading. Much lighter than hover, but still a step off the panel, since a
+        # preview can sit on the editor's bg or on a panel.
+        "code_bg": mix(panel, fg, 0.055 if kind == "light" else 0.07),
         # rhun draws dividers, button outlines and the off toggle track with border;
         # JetBrains' indent-guide color is meant to be faint, so lift it off the panel
         # (editor indent guides use rhun's separate guide color and stay unchanged)

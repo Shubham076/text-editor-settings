@@ -8,6 +8,7 @@ accent         = #a17474
 panel          = #eff1f3
 hover          = #d9dce0
 active         = #d9cecf
+code_bg        = #e8ebed
 border         = #b5bdca
 popup          = #f5f6f8
 selection      = #d4dde7
