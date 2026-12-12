@@ -40,18 +40,18 @@ escape      = #8c7f62
 
 [terminal]
 black          = #fdfeff
-red            = #a17474
-green          = #93d193
-yellow         = #b87626
-blue           = #647b8d
+red            = #996868
+green          = #388438
+yellow         = #a36822
+blue           = #62788a
 magenta        = #74118c
 cyan           = #287586
 white          = #747e88
 bright_black   = #8c9398
-bright_red     = #a17474
-bright_green   = #93d193
-bright_yellow  = #b87626
-bright_blue    = #647b8d
+bright_red     = #996868
+bright_green   = #388438
+bright_yellow  = #a36822
+bright_blue    = #62788a
 bright_magenta = #74118c
 bright_cyan    = #287586
 bright_white   = #747e88

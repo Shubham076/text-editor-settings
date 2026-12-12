@@ -83,6 +83,9 @@ STOCK = {
 UI_CONTRAST = 7.0
 MUTED_CONTRAST = 4.5
 BORDER_CONTRAST = 1.6
+# ANSI hues on a light terminal: JetBrains console colors are often pale pastels that hold
+# up as a solid glyph (a check mark) but wash out in thin letters next to them.
+ANSI_CONTRAST = 4.5
 
 # Target hues (degrees) for picking ANSI colors out of the scheme's own palette.
 HUES = {"red": 355, "yellow": 45, "green": 120, "cyan": 185, "blue": 220, "magenta": 295}
@@ -125,6 +128,18 @@ def ensure_contrast(color, against, ratio):
     while contrast(out, against) < ratio and t < 1:
         t += 0.02
         out = mix(color, target, t)
+    return out
+
+
+def darken_to_contrast(color, against, ratio):
+    """Lower color's lightness, keeping its hue and saturation, until it reaches ratio
+    on a light ground. Mixing toward black would also grey it, and a pale hue darkened
+    that way turns muddy."""
+    h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in to_rgb(color)))
+    out = color
+    while contrast(out, against) < ratio and l > 0:
+        l = max(0.0, l - 0.01)
+        out = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(h, l, sat))
     return out
 
 
@@ -339,6 +354,10 @@ def build_theme(scheme, name, kind, ui_colors):
     }
     for k in ("red", "green", "yellow", "blue", "magenta", "cyan"):
         terminal["bright_" + k] = s.first(*TERMINAL["bright_" + k][:1], accept=themed) or ansi[k]
+    if kind == "light":
+        for k in ("red", "green", "yellow", "blue", "magenta", "cyan"):
+            for key in (k, "bright_" + k):
+                terminal[key] = darken_to_contrast(terminal[key], bg, ANSI_CONTRAST)
     terminal["bright_white"] = s.first("CONSOLE_WHITE_OUTPUT.FOREGROUND",
                                        accept=lambda c: c != "#ffffff" or kind == "dark") or fg
 
