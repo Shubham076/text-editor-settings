@@ -107,7 +107,7 @@ font_size = 15
 font = 
 line_height = 1.65
 scrollback = 10000
-height = 634
+height = 105
 
 [git]
 enabled = true
