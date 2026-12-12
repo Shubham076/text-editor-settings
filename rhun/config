@@ -11,9 +11,9 @@ font_size = 14
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
 file_icons = 
 sidebar = true
-sidebar_width = 194
+sidebar_width = 269
 agents_panel = false
-agents_width = 368
+agents_width = 240
 panel_full_width = true
 tooltips = true
 auto_hide_scrollbars = true
@@ -107,7 +107,7 @@ font_size = 15
 font = 
 line_height = 1.65
 scrollback = 10000
-height = 399
+height = 634
 
 [git]
 enabled = true
@@ -127,13 +127,13 @@ extensions = install
 [debug]
 show_on_start = true
 layout = toolwindow
-inline_values = true
+inline_values = false
 inline_values_lines = 50
-frames_width = 21
+frames_width = 20
 keys_in_terminal = true
 confirm_tasks = false
 console_lines = 10000
-console_format = true
+console_format = false
 font = 
 console_font = 
 console_line_height = 1.4
