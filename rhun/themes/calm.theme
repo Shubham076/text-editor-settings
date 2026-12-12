@@ -8,6 +8,7 @@ accent         = #bccb9f
 panel          = #404243
 hover          = #575754
 active         = #686e60
+code_bg        = #4a4b4b
 border         = #5b5b59
 popup          = #4e4e4e
 selection      = #3f4e6c
@@ -34,7 +35,7 @@ punctuation = #cec3af
 preproc     = #eeb89d
 builtin     = #bccb9f
 attribute   = #dcaba6
-tag         = #cec3af
+tag         = #bccb9f
 heading     = #dcaba6
 escape      = #a3c4c5
 

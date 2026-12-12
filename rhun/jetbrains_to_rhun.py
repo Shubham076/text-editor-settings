@@ -215,7 +215,9 @@ SYNTAX = {
     # function calls; DEFAULT_PREDEFINED_SYMBOL is for true/self and reads wrong here
     "builtin":     ["DEFAULT_FUNCTION_CALL" + FG, "DEFAULT_FUNCTION_DECLARATION" + FG],
     "attribute":   ["DEFAULT_ATTRIBUTE" + FG, "DEFAULT_METADATA" + FG, "DEFAULT_INSTANCE_FIELD" + FG],
-    "tag":         ["DEFAULT_TAG" + FG, "HTML_TAG_NAME" + FG, "XML_TAG_NAME" + FG, "DEFAULT_KEYWORD" + FG],
+    # only a hue of the scheme's own (build_theme): JetBrains' stock tag is a near-black grey,
+    # and a scheme without one would leave tags in the text color
+    "tag":         ["DEFAULT_TAG" + FG, "HTML_TAG_NAME" + FG, "XML_TAG_NAME" + FG],
     "heading":     ["MARKDOWN_HEADER_LEVEL_1" + FG, "MARKDOWN_HEADER_LEVEL_2" + FG, "DEFAULT_KEYWORD" + FG],
     "escape":      ["DEFAULT_VALID_STRING_ESCAPE" + FG, "DEFAULT_STRING" + FG],
 }
@@ -251,6 +253,10 @@ def build_theme(scheme, name, kind, ui_colors):
         kind = "light" if luminance(bg) > 0.5 else "dark"
 
     syntax = {"text": fg, **{k: s.first(*keys) or fg for k, keys in SYNTAX.items()}}
+    # tags (and what language servers mark as XML, like ty's "<module 'sys'>" hover) read as
+    # names of things: a colored tag of the scheme's, else its type color, else its keyword's
+    syntax["tag"] = s.first(*SYNTAX["tag"], accept=lambda c: chromatic(c) and c != fg) \
+        or next((syntax[k] for k in ("type", "keyword") if syntax[k] != fg), fg)
 
     palette = s.palette()
     themed = lambda c: c not in STOCK and chromatic(c)

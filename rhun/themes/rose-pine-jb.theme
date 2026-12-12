@@ -34,7 +34,7 @@ punctuation = #686869
 preproc     = #ad7370
 builtin     = #ad7370
 attribute   = #c3706c
-tag         = #3e3e3e
+tag         = #c3706c
 heading     = #4a858c
 escape      = #94765d
 
