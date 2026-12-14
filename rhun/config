@@ -13,7 +13,7 @@ file_icons =
 sidebar = true
 sidebar_width = 269
 agents_panel = true
-agents_width = 358
+agents_width = 596
 panel_full_width = true
 tooltips = true
 auto_hide_scrollbars = true
@@ -71,6 +71,7 @@ exclude = .git node_modules target build .cache __pycache__ .venv .idea .DS_Stor
 
 [agents]
 idle_stop_minutes = 10
+acp.claude = npx -y @zed-industries/claude-code-acp
 font_size = 0
 font = 
 ctrl_enter_sends = false
