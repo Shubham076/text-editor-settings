@@ -60,9 +60,15 @@ def cut_path(path: str, n: int) -> str:
     return path[:n - len(base) - 2] + "…/" + base
 
 
-def cell(width: float, inner: str, align: str = "left") -> str:
-    return '<span style="display: inline-block; width: {}px; text-align: {};">{}</span>'.format(
-        max(0, int(width)), align, inner)
+def cell(width: float, inner: str, align: str = "left", extra: str = "") -> str:
+    return '<span style="display: inline-block; width: {}px; text-align: {};{}">{}</span>'.format(
+        max(0, int(width)), align, extra, inner)
+
+
+# An image in an inline-block under a parent's px line-height is drawn that
+# much taller (the copy and retry icons came out stretched): cells that hold
+# icons reset it.
+ICONS = " line-height: 1;"
 
 
 def code_blocks(text: str) -> List[str]:
@@ -158,7 +164,7 @@ def rich(text: str, c: Colors, m: Metrics, user: bool, width: Optional[int] = No
                 quiet = c.bubble_muted if user else None
                 links = (small_link("code:{}:{}:insert".format(ref, k), "insert at cursor", c, m, quiet) + nb("   ")
                          + copy_icon("code:{}:{}:copy".format(ref, k), copied == k, c, m, quiet))
-                out.append('<div style="padding-bottom: {}px;">{}</div>'.format(m.px(4), cell(width, links, "right")))
+                out.append('<div style="padding-bottom: {}px;">{}</div>'.format(m.px(4), cell(width, links, "right", ICONS)))
         elif part.strip():
             stretches = [x for x in re.split(r"\n[ \t]*\n", part.strip("\n")) if x.strip()]
             for j, stretch in enumerate(stretches):
@@ -407,7 +413,7 @@ def user_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
     w = m.W - 2 * m.px(14)
     copy = copy_icon("copy:{}".format(i), msg.get("_copied") == "msg", c, m, c.bubble_muted)
     label = '<div style="{} font-size: {}px; color: {}; padding-bottom: {}px;">{}{}</div>'.format(
-        SYSTEM, m.px(11), c.bubble_muted, m.px(2), cell(w - m.px(40), "you"), cell(m.px(40), copy, "right"))
+        SYSTEM, m.px(11), c.bubble_muted, m.px(2), cell(w - m.px(40), "you"), cell(m.px(40), copy, "right", ICONS))
     body = '<div style="font-size: {}px; line-height: {}px; color: {};">{}</div>'.format(
         m.px(13.5), m.px(21), c.on_bubble, rich(msg["text"], c, m, True, w, ref=i, copied=msg.get("_copied")))
     # No font on the box: minihtml ignores a block's own font-family
@@ -421,7 +427,7 @@ def agent_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
     # Once the message is whole: copy, the Markdown as the agent wrote it.
     copy = copy_icon("copy:{}".format(i), msg.get("_copied") == "msg", c, m) if done else ""
     label = '<div style="{} font-size: {}px; color: {}; padding-bottom: {}px;">{}{}</div>'.format(
-        SYSTEM, m.px(11), c.accent, m.px(2), cell(w - m.px(40), escape(msg.get("who", "claude"))), cell(m.px(40), copy, "right"))
+        SYSTEM, m.px(11), c.accent, m.px(2), cell(w - m.px(40), escape(msg.get("who", "claude"))), cell(m.px(40), copy, "right", ICONS))
     caret = ' <span style="color: {};">▍</span>'.format(c.accent) if msg.get("streaming") else ""
     body = '<div style="font-size: {}px; line-height: {}px; color: {};">{}{}</div>'.format(
         m.px(13.5), m.px(21), c.prose, rich(msg["text"], c, m, False, w, ref=i if done else None, copied=msg.get("_copied"),
@@ -608,7 +614,7 @@ def notice_msg(msg: Dict, c: Colors, m: Metrics, i: int) -> str:
     iw = (m.px(52) if retry else m.px(24)) if error else 0
     head = cell(m.W - iw, escape(lines[0]) + actions)
     if error:
-        head += cell(iw, retry + copy_icon("copy:{}".format(i), msg.get("_copied") == "msg", c, m), "right")
+        head += cell(iw, retry + copy_icon("copy:{}".format(i), msg.get("_copied") == "msg", c, m), "right", ICONS)
     detail = ""
     rest = [l for l in lines[1:] if l.strip()]
     if rest:
