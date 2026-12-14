@@ -12,7 +12,7 @@ font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
 file_icons = 
 sidebar = true
 sidebar_width = 269
-agents_panel = true
+agents_panel = false
 agents_width = 514
 panel_full_width = true
 tooltips = true
@@ -71,7 +71,8 @@ exclude = .git node_modules target build .cache __pycache__ .venv .idea .DS_Stor
 
 [agents]
 idle_stop_minutes = 10
-acp.claude = npx -y @zed-industries/claude-code-acp
+acp.claude = npx -y @agentclientprotocol/claude-agent-acp
+mcp.deepwiki = https://mcp.deepwiki.com/mcp
 font_size = 0
 font = 
 ctrl_enter_sends = false
@@ -80,7 +81,7 @@ timestamps = false
 focus_view = false
 archive_after_days = 14
 attach_selection = true
-attach_open_file = true
+attach_open_file = false
 respect_gitignore = true
 autosave = true
 location = panel
