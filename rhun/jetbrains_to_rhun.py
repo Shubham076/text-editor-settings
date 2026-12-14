@@ -314,6 +314,12 @@ def build_theme(scheme, name, kind, ui_colors):
         # heading. Much lighter than hover, but still a step off the panel, since a
         # preview can sit on the editor's bg or on a panel.
         "code_bg": mix(panel, fg, 0.055 if kind == "light" else 0.07),
+        # agents panel: your own message's bubble is a step off the panel tinted with the
+        # accent, so it reads as yours without shouting; the message box sits on the
+        # editor's ground, a step off the panel, so it reads as a field to type in.
+        "user_prompt_bg": mix(mix(panel, fg, 0.06 if kind == "light" else 0.1), accent,
+                              0.1 if kind == "light" else 0.16),
+        "agent_input_bg": bg,
         # rhun draws dividers, button outlines and the off toggle track with border;
         # JetBrains' indent-guide color is meant to be faint, so lift it off the panel
         # (editor indent guides use rhun's separate guide color and stay unchanged)
