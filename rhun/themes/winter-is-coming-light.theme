@@ -19,6 +19,9 @@ cursor         = #4fb4d8
 error          = #af5454
 warning        = #af9153
 success        = #8a964d
+git_added      = #838a52
+git_modified   = #988765
+git_deleted    = #9a6b6b
 
 [syntax]
 text        = #5c6a72

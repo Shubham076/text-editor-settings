@@ -37,6 +37,13 @@ RHUN_BUILTINS = set("""
     rose-pine solarized-dark solarized-light solitude tokyo-night turbo-pascal vantablack white
 """.split())
 
+# Changes in the gutter, tabs, explorer and diffs: one muted set per kind for every
+# theme, not the scheme's success / warning / error that rhun would fall back to.
+GIT_COLORS = {
+    "light": {"git_added": "#838a52", "git_modified": "#988765", "git_deleted": "#9a6b6b"},
+    "dark": {"git_added": "#d8eba1", "git_modified": "#e3c780", "git_deleted": "#e59190"},
+}
+
 
 # ---------------------------------------------------------------- color utils
 
@@ -314,12 +321,8 @@ def build_theme(scheme, name, kind, ui_colors):
         # heading. Much lighter than hover, but still a step off the panel, since a
         # preview can sit on the editor's bg or on a panel.
         "code_bg": mix(panel, fg, 0.055 if kind == "light" else 0.07),
-        # agents panel: your own message's bubble is a step off the panel tinted with the
-        # accent, so it reads as yours without shouting; the message box sits on the
-        # editor's ground, a step off the panel, so it reads as a field to type in.
-        "user_prompt_bg": mix(mix(panel, fg, 0.06 if kind == "light" else 0.1), accent,
-                              0.1 if kind == "light" else 0.16),
-        "agent_input_bg": bg,
+        # agents panel: no user_prompt_bg or agent_input_bg, so your message's bubble and
+        # the message box take rhun's own grey step off the editor's ground.
         # rhun draws dividers, button outlines and the off toggle track with border;
         # JetBrains' indent-guide color is meant to be faint, so lift it off the panel
         # (editor indent guides use rhun's separate guide color and stay unchanged)
@@ -348,6 +351,7 @@ def build_theme(scheme, name, kind, ui_colors):
         "error": error,
         "warning": warning,
         "success": success,
+        **GIT_COLORS[kind],
     }
 
     dim = lambda c: mix(c, bg, 0.15)

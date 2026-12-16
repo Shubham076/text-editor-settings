@@ -20,6 +20,9 @@ accent_fg      = #404243
 error          = #dc7f7d
 warning        = #e0c08e
 success        = #a3ce62
+git_added      = #d8eba1
+git_modified   = #e3c780
+git_deleted    = #e59190
 
 [syntax]
 text        = #cec3af
