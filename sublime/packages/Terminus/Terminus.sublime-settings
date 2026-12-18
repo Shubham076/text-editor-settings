@@ -147,6 +147,8 @@
     //   "compact"  one line a log: 10:32:01.123 INFO  request completed  status=200 ms=31
     //   "fields"   the time, level and message, then one line for each field
     //   "pretty"   the log as json, indented
+    //   "yaml"     the log as yaml, `key: value`, the values in a column
+    // Every one but "normal" puts a line of dots between one log and the next.
     // Applies to terminals opened after the change. A shell config can have its own
     // "log_formatting", and `terminus_open` takes it as an argument, which comes first:
     // the Debugger passes its own `log_formatting` setting for the terminals it opens.

@@ -165,6 +165,8 @@ class Terminal:
             def feed_data(final=False):
                 if len(data[0]) > 0:
                     logger.debug("receieved: {}".format(data[0]))
+                    # the line of dots between two logs is as wide as the terminal is now
+                    self.log_formatting.columns = self.screen.columns
                     self.stream.feed(self.log_formatting.feed_text(data[0]))
                     data[0] = ""
                     idle[0] = 0

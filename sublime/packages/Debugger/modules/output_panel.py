@@ -454,8 +454,15 @@ class OutputPanel(core.Dispose):
 			'gutter': False, 'line_numbers': False, 'margin': 0, 'line_padding_top': 0, 'line_padding_bottom': 0,
 			'draw_indent_guides': False, 'draw_white_space': 'none', 'scroll_past_end': False, 'word_wrap': False,
 			'highlight_line': False, 'is_widget': True, 'rulers': [], 'auto_complete': False, 'debugger.bar': True,
+			# the one character of the strip is not to be drawn as `<0x200b>`
+			'draw_unicode_white_space': 'none',
 		}.items():
 			settings.set(key, value)
+		# A menu opens at a point of the text, and an empty strip has one, after everything drawn
+		# on it: the right end of the bar. One character that takes no room gives it a second, and
+		# the bar is drawn around it (`PanelUI.strip_split`), so the switcher's list opens under it
+		if view.size() == 0:
+			core.edit(view, lambda edit: view.insert(edit, 0, '\u200b'))
 		view.set_read_only(True)
 
 	def dispose_live_settings(self):

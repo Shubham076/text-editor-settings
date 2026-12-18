@@ -62,7 +62,7 @@ class Toolbar:
 	def render(self):
 		ui = self.ui
 		if ui.header_view:
-			return self.strip(), ''
+			return self.strip_cells()
 		session = ui.active_session
 		status = session_status(session)
 		controls, start_width = self.start_controls(session)
@@ -81,7 +81,15 @@ class Toolbar:
 	# -- the fixed strip -------------------------------------------------------------------
 
 	def strip(self):
+		"""The fixed strip as one piece of html: see `strip_cells`"""
+		return ''.join(self.strip_cells())
+
+	def strip_cells(self):
 		"""The toolbar in the fixed strip under the output: one row, no brand label or tab row
+
+		Two cells when the strip has a point between them to hang a menu on (`PanelUI.strip_split`):
+		the tabs, and from the switcher on. The switcher's list opens at that point, under the
+		switcher. Otherwise one cell and an empty one.
 
 		Left to right: a back arrow to the call stack (on the call stack itself the brand mark holds
 		that slot, so the chips start at the same place on every tab), a chip for every configuration
@@ -95,7 +103,7 @@ class Toolbar:
 		"""
 		ui = self.ui
 		if ui.body and ui.layout == 'breakpoints':
-			return self.breakpoints_strip()
+			return self.breakpoints_strip(), ''
 		if ui.body and ui.layout == 'debugger':
 			lead = ui.slot('<span class="brand" title="Debugger">{}</span>'.format(ui.icon('bug', 'muted')), TOOL, 'center')
 		else:
@@ -116,14 +124,23 @@ class Toolbar:
 		style = 'style="width:{}px;"'.format(ui.px(width))
 		room = width - lead_width - 1.5 - controls_width - tail_width
 		chips, chips_width = self.chips(room)
+		if chips_width <= room and ui.strip_split:
+			# The same row in two cells that meet without a seam: the left one has the row's left
+			# padding and none on its right (inline, a stylesheet rule of three classes is not to be
+			# relied on), the right one the row's right padding
+			at, tabs_width = self.selector_at
+			left_width = ui.px(lead_width + tabs_width)
+			return ('<div class="toolbar brand-cell strip" style="width:{}px;padding-right:0;">{}{}</div>'.format(left_width, lead, chips[:at]),
+				'<div class="toolbar controls-cell strip" style="width:{}px;">{}{}{}{}{}</div>'.format(
+					max(0, ui.px(width) - left_width), chips[at:], ui.separator(), controls, ui.slot('', room - chips_width), tail))
 		if chips_width <= room:
 			return '<div class="{}" {}>{}{}{}{}{}{}</div>'.format(
-				cell, style, lead, chips, ui.separator(), controls, ui.slot('', room - chips_width), tail)
+				cell, style, lead, chips, ui.separator(), controls, ui.slot('', room - chips_width), tail), ''
 		# too narrow even for the selected chip alone: the chips get a row to themselves
 		chips, _ = self.chips(width - lead_width)
 		gap = max(0, width - controls_width - tail_width)
 		return '<div class="{}" {}>{}{}</div><div class="{} continued" {}>{}{}{}</div>'.format(
-			cell, style, lead, chips, cell, style, controls, ui.slot('', gap), tail)
+			cell, style, lead, chips, cell, style, controls, ui.slot('', gap), tail), ''
 
 	def more_items(self):
 		"""(value, label, hint, group, callback, icon) for each row of the ⋮ menu, in its order
@@ -210,8 +227,12 @@ class Toolbar:
 		handlers = {}
 		self.popup('more', self.more_html(self.more_items(), handlers), handlers)
 
-	def popup(self, kind, html, handlers):
+	def popup(self, kind, html, handlers, location=None):
 		"""Opens one of the strip's menus; a row runs its action and closes it
+
+		A menu opens at a point of the text, and the strip has next to none: its end, which is the
+		right end of the bar, where the ⋮ and the log formats are, and `location` 0 for the
+		switcher's list while the strip is in two cells (`strip_cells`).
 
 		Pressing the button of the menu that is open closes it, and so does a click anywhere else
 		(`close_popup`, from the output panel's listener): Sublime closes a popup on escape or a click
@@ -235,7 +256,9 @@ class Toolbar:
 			if OPEN_POPUP.get('token') is token:
 				OPEN_POPUP.clear()
 
-		view.show_popup(html, location=0, max_width=ui.px(44), max_height=ui.px(44), on_navigate=navigate, on_hide=hidden)
+		if location is None:
+			location = view.size() if ui.header_view else 0
+		view.show_popup(html, location=location, max_width=ui.px(44), max_height=ui.px(44), on_navigate=navigate, on_hide=hidden)
 		OPEN_POPUP.clear()
 		OPEN_POPUP.update(view=view, kind=kind, token=token)
 
@@ -270,15 +293,15 @@ class Toolbar:
 	# -- log format ------------------------------------------------------------------------
 
 	LOG_FORMATS = (('normal', 'Normal', 'as printed'), ('compact', 'Compact', 'a line a log'),
-		('fields', 'Fields', 'a line a field'), ('pretty', 'Pretty', 'indented json'))
+		('fields', 'Fields', 'a line a field'), ('pretty', 'Pretty', 'indented json'), ('yaml', 'YAML', 'key: value'))
 
 	def log_mode(self):
-		"""The `log_formatting` setting as one of the four formats: `off`, its old name, is normal, as is anything unknown"""
+		"""The `log_formatting` setting as one of the formats: `off`, its old name, is normal, as is anything unknown"""
 		value = getattr(Settings, 'log_formatting', None)
 		return value if value in [mode for mode, _, _ in self.LOG_FORMATS] else 'normal'
 
 	# the colour of the scheme each format's tile is drawn in
-	LOG_HUES = {'normal': 'bluish', 'compact': 'greenish', 'fields': 'yellowish', 'pretty': 'purplish'}
+	LOG_HUES = {'normal': 'bluish', 'compact': 'greenish', 'fields': 'yellowish', 'pretty': 'purplish', 'yaml': 'cyanish'}
 	# the tile's side in rem: the two lines of a row, the label and the hint under it
 	LOG_TILE = 2.0
 
@@ -720,6 +743,8 @@ class Toolbar:
 			# span out of the line, so the cross met the border and the next chip met this one
 			html += '<span class="cfg boxed{}">{}{}{}</span>'.format(active, name, cross, ui.slot('', CHIP_PAD))
 			html += ui.slot('', CHIP_GAP)
+		# where the switcher starts in the html and how wide the tabs before it are: `strip_cells`
+		self.selector_at = (len(html), sum(tab_width(entry) for entry in tabs))
 		chevron = ui.slot('', CHIP_DOT_GAP) + ui.icon('down', 'primary')
 		count = ''
 		if hidden:
@@ -798,7 +823,8 @@ class Toolbar:
 
 	def show_sessions(self, hidden):
 		handlers = {}
-		self.popup('sessions', self.sessions_html(hidden, handlers), handlers)
+		# under the switcher that was pressed, not at the far end of the bar
+		self.popup('sessions', self.sessions_html(hidden, handlers), handlers, location=0 if self.ui.strip_split else None)
 
 	@staticmethod
 	def chip_label(name, length):

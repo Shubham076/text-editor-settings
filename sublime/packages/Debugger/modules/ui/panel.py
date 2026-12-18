@@ -248,7 +248,7 @@ class PanelUI(Renderer):
 			# the toolbar in the strip, laid out at the strip's width; the tab row and the panes on
 			# the view, at its own
 			self.total = (strip_width - 2) / self.font
-			phantoms = [self.strip_phantom(navigate)]
+			phantoms = self.strip_phantoms(navigate)
 			self.total = (self.width - 2) / self.font
 			# Breakpoints is a page of its own, reached from the ⋮ menu: no tab row over it, and the
 			# strip holds the way back (`Toolbar.breakpoints_strip`). The panes fill the viewport under
@@ -267,7 +267,7 @@ class PanelUI(Renderer):
 		elif self.header_view:
 			# the toolbar in the strip; the tab row above the output's first line, as on the other
 			# panels. It rides on that line, so `on_modified` re-anchors it after edits
-			phantoms = [self.strip_phantom(navigate)]
+			phantoms = self.strip_phantoms(navigate)
 			tabs = self.toolbar.tabs() + '<div class="gap-large"></div>'
 			self.view_phantoms.update([sublime.Phantom(sublime.Region(0), self.document(tabs), ABOVE_LINE, navigate)])
 		else:
@@ -281,16 +281,27 @@ class PanelUI(Renderer):
 		elif not self.body:
 			sublime.set_timeout(self.keep_header_visible)
 
-	def strip_phantom(self, navigate):
-		"""The toolbar row (see Toolbar.render) inline at the fixed strip's only point
+	@property
+	def strip_split(self):
+		"""Whether the fixed strip has a point in the middle of the bar: `OutputPanel.configure_bar_view`
+
+		The strip's text is one character that takes no room. What is drawn before it ends at
+		point 0 and the rest at point 1, so a menu shown at 0 opens in the middle of the bar. A
+		strip without it has one point, the end of the bar.
+		"""
+		view = self.header_view
+		return bool(view) and view.size() == 1
+
+	def strip_phantoms(self, navigate):
+		"""The toolbar row (see Toolbar.render) inline in the fixed strip, in one piece or in two (`strip_split`)
 
 		The strip is then sized to `header_height` (`fit_header`); a toolbar wrapped onto a second
 		row doubles it.
 		"""
 		brand, rest = self.toolbar.render()
-		header = brand + rest
-		self.header_height = self.font * TOOLBAR * (2 if 'continued' in header else 1) + 2
-		return sublime.Phantom(sublime.Region(0), self.document(header), sublime.LAYOUT_INLINE, navigate)
+		self.header_height = self.font * TOOLBAR * (2 if 'continued' in brand + rest else 1) + 2
+		return [sublime.Phantom(sublime.Region(at), self.document(html), sublime.LAYOUT_INLINE, navigate)
+			for at, html in enumerate((brand, rest)) if html]
 
 	def panes(self, viewport_height):
 		"""The panes of this dashboard's `layout`, filling the viewport below the header

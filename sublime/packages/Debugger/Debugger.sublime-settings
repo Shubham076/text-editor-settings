@@ -60,8 +60,9 @@
 
 		// How the logs a program prints are shown, in the console and in the terminals the debugger opens.
 		// "normal" (the default): as they were printed. "compact": one line, `10:32:01 INFO message key=value`.
-		// "fields": the message, then a line for each field. "pretty": the log as json, indented. All but "normal"
-		// work on json, csv and tsv, `key=value` lines and text that starts with a time or a level.
+		// "fields": the message, then a line for each field. "pretty": the log as json, indented.
+		// "yaml": the log as yaml, `key: value`. All but "normal" work on json, csv and tsv, `key=value` lines
+		// and text that starts with a time or a level, and put a line of dots between one log and the next.
 		// A configuration or a task can set its own with a `log_formatting` key.
 		"log_formatting": "normal",
 

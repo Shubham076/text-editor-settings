@@ -10,6 +10,11 @@ reads, in the `compact` mode, as
 	compact   a line a log: the time, the level, the message, then `key=value`
 	fields    the time, level and message, then a line for each field
 	pretty    the log as json, indented
+	yaml      the log as yaml, `key: value`, the values in a column
+
+Between one log and the next there is a line of dots in every mode but `normal`, so where a log
+of several lines ends is seen at a glance. The fields of the logs are set in one column for the
+whole of the output, not one of each log's own.
 
 Every mode but `normal` works on every kind of line that is a log: a json object, a row of a csv
 or tsv (the first line of the output being the names), a line of `key=value` pairs, and a line of
@@ -36,7 +41,9 @@ import json
 import re
 import time
 
-MODES = ('normal', 'compact', 'fields', 'pretty')
+MODES = ('normal', 'compact', 'fields', 'pretty', 'yaml')
+# the modes that format
+FORMATS = MODES[1:]
 # what the modes were called when only json was formatted (`json_logs`)
 FORMER = {'off': 'normal'}
 
@@ -55,9 +62,19 @@ CYAN = '\x1b[36m'
 
 # The name of a field is what the eye looks for in a line of them, so it has a colour of its own
 # and is not dimmed: grey on the background of a light colour scheme was hard to read. A number
-# or a constant is the colour a colour scheme tends to give one. Only the time is dimmed.
+# or a constant is the colour a colour scheme tends to give one. The time is in the colour of the
+# text: it is what a log is looked up by. Only the line between two logs and the `=` are dimmed.
 KEY = CYAN
 CONSTANT = MAGENTA
+
+# The line between two logs, as many of them as the output is wide (`Stream.columns`)
+RULE = '\u00b7'
+COLUMNS = 80
+# The names of the fields are padded to this at least, which puts the values under the message
+# of a headline that has a time and a level (`10:32:01.123 INFO  message`); the column grows to
+# the longest name seen, and a name longer than `WIDEST` has its value after it and moves nothing
+FIELD_WIDTH = 13
+WIDEST = 28
 
 # what pino and bunyan write for a level
 NUMERIC_LEVELS = {10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal'}
@@ -86,22 +103,28 @@ SHORT_ESCAPES = {'\n': '\\n', '\r': '\\r', '\t': '\\t'}
 
 # a colour, and nothing else a terminal is told
 COLOUR = re.compile(r'\x1b\[[0-9;]*m')
+# anything a terminal is told: of a piece that is nothing else, nothing is seen
+CONTROL = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 # what makes a line more than its text: the rest of the escapes, a return in the middle, a backspace
 NOT_A_LINE = re.compile('[\x1b\r\x08]')
 SPACE = re.compile(r'\s*')
 NUMERIC = re.compile(r'^-?\d+(?:\.\d+)?$')
 PAIR = re.compile(r'([A-Za-z_@][\w.\-@/]*)=("(?:[^"\\]|\\.)*"|[^\s"]*)(?:\s+|$)')
-STAMP = r'(?:\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d)'
+# the zone may come after a blank, and after a time without a date: `[13:59:45.690 +0530]`, as pino-pretty writes it
+ZONE = r'(?: ?(?:Z|[+-]\d\d:?\d\d)(?![\d:]))?'
+STAMP = r'(?:\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?' + ZONE + r'|\d\d:\d\d:\d\d(?:[.,]\d+)?' + ZONE + r'|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d)'
 LEVEL_WORDS = ('TRACE', 'DEBUG', 'INFO', 'NOTICE', 'WARNING', 'WARN', 'ERROR', 'ERR', 'FATAL', 'CRITICAL', 'CRIT', 'PANIC')
 LEVEL_WORD = '(?:' + '|'.join(LEVEL_WORDS) + ')'
 # the start of a line that may yet be a time, or a level
-PARTIAL_TIME = re.compile(r'^\[?\d[\d\-/:T., ]{0,28}$')
+PARTIAL_TIME = re.compile(r'^\[?\d[\d\-/:T., +Z]{0,34}$')
 PARTIAL_WORD = re.compile(r'^\[?\s*([A-Za-z]{1,8})$')
 TEXT_TIME = re.compile(r'\[?(' + STAMP + r')\]?(?=[\s:|\-]|$)')
 TEXT_LEVEL = re.compile(r'(?:\[\s*(' + LEVEL_WORD + r')\s*\]|(' + LEVEL_WORD + r')(?=[\s:|\-]|$))', re.IGNORECASE)
 NAME_THEN_LEVEL = re.compile(r'([A-Za-z_][\w.\-/]{0,39})\s+(?:[-|]\s+)?\[?(' + LEVEL_WORD + r')\]?(?=[\s:|\-]|$)')
 # `[api]`, or `api:` and `com.example.Api:`; a word with a capital and a colon is how a sentence starts
 TEXT_SERVICE = re.compile(r'(?:\[([^\[\]]{1,40})\]|((?:[a-z_][\w\-/]{0,39}|[A-Za-z_][\w\-/]*(?:\.[\w\-/]+)+)):(?=\s|$))')
+# `(1234)` or `(api/1234)` after the level: the process, and its name, as pino-pretty writes them
+PROCESS = re.compile(r'\((?:([^()\s/]{1,40})/)?(\d{1,10})\)(?=[\s:]|$)')
 # what is between the parts in front of a line: blanks, and a ` - `, ` | ` or `:`
 BETWEEN = re.compile(r'\s*(?:(?:[-|]+(?=\s)|:)\s*)?')
 COLUMN_NAME = re.compile(r'^[A-Za-z_@#][\w.@#\-/()%]*(?: [\w.@#\-/()%]+)*$')
@@ -195,7 +218,7 @@ def headline(record, colors):
 	message = take(record, MESSAGE_KEYS)
 	parts = []
 	if when:
-		parts.append(paint(when, DIM, colors))
+		parts.append(when)
 	if level:
 		parts.append(paint(level.ljust(5), color, colors))
 	if message is not None:
@@ -273,11 +296,23 @@ def compact(record, colors, newline):
 	return newline.join([line] + blocks if line else blocks)
 
 
-def fields_mode(record, colors, newline):
+def column(names, widths, mode, least=0):
+	'''How wide the names of the fields are set: the longest of them, and never less than a log before had
+
+	`widths` is the `Stream`'s, the width each mode has come to, so the values of every log of
+	the output are in one column. A name longer than `WIDEST` is left out of it.
+	'''
+	width = max([least] + [len(name) for name in names if len(name) <= WIDEST])
+	if widths is not None:
+		width = widths[mode] = max(width, widths.get(mode, 0))
+	return width
+
+
+def fields_mode(record, colors, newline, widths=None):
 	'''The headline, and under it a line a field, the values in a column'''
 	lines = [headline(record, colors)]
 	names = [key_text(key) for key in record]
-	width = max([len(name) for name in names] or [0])
+	width = column(names, widths, 'fields', FIELD_WIDTH)
 	for name, value in zip(names, record.values()):
 		text = block(value, ' ' * (width + 6), newline) if is_block(value) else inline(value, colors)
 		lines.append('    ' + paint(name.ljust(width), KEY, colors) + '  ' + text)
@@ -293,14 +328,88 @@ def pretty(value, colors, newline, depth=0, key=None):
 	if isinstance(value, list) and value:
 		items = [indent + pretty(item, colors, newline, depth + 1) for item in value]
 		return '[' + newline + (',' + newline).join(items) + newline + '  ' * depth + ']'
+	# a level is in its colour, as a name or as the number pino writes
+	level = level_text(value)[1] if depth == 0 and key in LEVEL_KEYS else None
 	if isinstance(value, Number):
-		return paint(escape(value), CONSTANT, colors)
+		return paint(escape(value), level or CONSTANT, colors)
 	if isinstance(value, str):
-		color = level_text(value)[1] if depth == 0 and key in LEVEL_KEYS else None
-		return paint(dumps(value), color, colors)
+		return paint(dumps(value), level, colors)
 	if isinstance(value, (dict, list)):
 		return '{}' if isinstance(value, dict) else '[]'
 	return scalar(value, colors)
+
+
+YAML_WORDS = ('true', 'false', 'null', 'yes', 'no', 'on', 'off', '~')
+# what a string of yaml may not start with, or have in it, without quotes
+YAML_QUOTED = re.compile(r'''^[\s\-?:,\[\]{}#&*!|>'"%@`]|:\s|\s#|[:\s]$''')
+
+
+def yaml_string(text):
+	'''A string as yaml has it: as it is where that reads as the same string, in quotes where it does not'''
+	if not text or YAML_QUOTED.search(text) or NUMERIC.match(text) or text.lower() in YAML_WORDS or UNSAFE_INLINE.search(text):
+		return dumps(text)
+	return text
+
+
+def yaml_value(value, colors, key=None, top=False):
+	# a level is in its colour, as a name or as the number pino writes
+	level = level_text(value)[1] if top and key in LEVEL_KEYS else None
+	if isinstance(value, Number):
+		return paint(escape(value), level or CONSTANT, colors)
+	if isinstance(value, str):
+		return paint(yaml_string(value), level, colors)
+	if isinstance(value, (dict, list)):
+		return '{}' if isinstance(value, dict) else '[]'
+	return scalar(value, colors)
+
+
+def yaml_text(value):
+	'''The lines of a string of several, under the `|` that says so'''
+	return ['  ' + escape(line.rstrip('\r'), inline=False).expandtabs(4) for line in value.strip('\r\n').replace('\r\n', '\n').split('\n')]
+
+
+def yaml_items(value, colors):
+	'''The lines of a list: `- item`, what is inside an item set in under it'''
+	lines = []
+	for item in value:
+		if isinstance(item, (dict, list)) and item:
+			inner = yaml_lines(item, colors) if isinstance(item, dict) else yaml_items(item, colors)
+			lines.append('- ' + inner[0])
+			lines.extend('  ' + line for line in inner[1:])
+		elif is_block(item):
+			lines.append('- |')
+			lines.extend(yaml_text(item))
+		else:
+			lines.append('- ' + yaml_value(item, colors))
+	return lines
+
+
+def yaml_lines(record, colors, widths=None):
+	'''The lines of an object: `key: value`, the values of the ones that are next to each other in a column'''
+	names = [yaml_string(key) for key in record]
+	top = widths is not None
+	plain = [name for name, value in zip(names, record.values()) if not (isinstance(value, (dict, list)) and value or is_block(value))]
+	width = column(plain, widths, 'yaml')
+	lines = []
+	for name, (key, value) in zip(names, record.items()):
+		head = paint(name, KEY, colors) + ':'
+		if isinstance(value, dict) and value:
+			lines.append(head)
+			lines.extend('  ' + line for line in yaml_lines(value, colors))
+		elif isinstance(value, list) and value:
+			lines.append(head)
+			lines.extend('  ' + line for line in yaml_items(value, colors))
+		elif is_block(value):
+			lines.append(head + ' |')
+			lines.extend(yaml_text(value))
+		else:
+			lines.append(head + ' ' * max(1, width - len(name) + 1) + yaml_value(value, colors, key, top))
+	return lines
+
+
+def yaml_mode(record, colors, newline, widths=None):
+	'''The log as yaml: every field it has, in the order it has them'''
+	return newline.join(yaml_lines(record, colors, {} if widths is None else widths))
 
 
 def dumps(text):
@@ -392,12 +501,20 @@ def parse_text(text):
 		if match:
 			found['service'], found['level'] = match.group(1), match.group(2)
 			at = BETWEEN.match(text, match.end()).end()
+	if 'level' in found:
+		# `INFO (1234): started`, `INFO (api/1234): started`
+		match = PROCESS.match(text, at)
+		if match:
+			if match.group(1) and 'service' not in found:
+				found['service'] = match.group(1)
+			found['pid'] = Number(match.group(2))
+			at = BETWEEN.match(text, match.end()).end()
 	if 'service' not in found:
 		match = TEXT_SERVICE.match(text, at)
 		if match:
 			found['service'] = (match.group(1) or match.group(2)).strip()
 			at = BETWEEN.match(text, match.end()).end()
-	fields = OrderedDict((name, found[name]) for name in ('time', 'level', 'service') if found.get(name))
+	fields = OrderedDict((name, found[name]) for name in ('time', 'level', 'service', 'pid') if found.get(name))
 	message = text[at:].strip()
 	if message:
 		fields['msg'] = message
@@ -453,11 +570,15 @@ def record_of(line, header=None):
 	return None
 
 
-def shown(fields, mode, colors, newline):
-	'''The fields of a log in one of the modes'''
+def shown(fields, mode, colors, newline, widths=None):
+	'''The fields of a log in one of the modes; `widths` is how wide the names of the logs before were set'''
 	if mode == 'pretty':
 		return pretty(fields, colors, newline)
-	return (compact if mode == 'compact' else fields_mode)(dict(fields), colors, newline)
+	if mode == 'yaml':
+		return yaml_mode(fields, colors, newline, widths)
+	if mode == 'fields':
+		return fields_mode(dict(fields), colors, newline, widths)
+	return compact(dict(fields), colors, newline)
 
 
 def format_line(line, mode='compact', colors=True, newline='\n'):
@@ -466,7 +587,7 @@ def format_line(line, mode='compact', colors=True, newline='\n'):
 	A line on its own: a row of a csv needs the names the output started with, which are a
 	`Stream`'s to keep.
 	'''
-	if mode not in ('compact', 'fields', 'pretty'):
+	if mode not in FORMATS:
 		return None
 	record = record_of(line)
 	if record is None:
@@ -507,14 +628,23 @@ class Stream:
 	The first line of the output may be the names of a csv or a tsv: it is shown as it came, and
 	the lines after it that have as many values are its rows.
 
+	Before a log, when anything was shown before it, comes a line of `columns` dots: what a
+	program prints under a log (a stack trace, the fields pino-pretty sets in under its line)
+	stays with the log above the dots. Whoever shows the output sets `columns` to its width.
+
 	With `terminal` the lines end in `\\r\\n` as they came, and nothing is touched while a full
 	screen program (an editor, a pager) has the alternate screen.
 	'''
 
-	def __init__(self, mode='compact', colors=True, terminal=False):
+	def __init__(self, mode='compact', colors=True, terminal=False, columns=COLUMNS):
 		self.mode = mode_of(mode)
 		self.colors = colors
 		self.terminal = terminal
+		self.columns = columns
+		# something has been shown: the next log has the line of dots above it
+		self.ruled = False
+		# how wide the names of the fields have been set so far, a mode: `column`
+		self.widths = {}
 		self.held = ''
 		self.alternate = False
 		# the start of the line that is arriving was passed on: its rest is not a line to look at
@@ -549,8 +679,11 @@ class Stream:
 
 	def flush(self):
 		held, self.held = self.held, ''
-		if held and not held.endswith('\n'):
-			self.midline = True
+		# blanks are not yet the start of a line: what comes after them may still be a log
+		if held.strip():
+			self.ruled = self.ruled or bool(CONTROL.sub('', held).strip())
+			if not held.endswith('\n'):
+				self.midline = True
 		return [(held, False)] if held else []
 
 	def lines(self, text, out):
@@ -572,6 +705,7 @@ class Stream:
 				line, ending = line[:-1], '\r\n'
 			if self.midline:
 				self.midline = False
+				self.ruled = self.ruled or bool(CONTROL.sub('', line).strip())
 				out.append((line + ending, False))
 			else:
 				self.line(line, ending, out)
@@ -579,12 +713,14 @@ class Stream:
 		rest = text[start:]
 		if not rest:
 			return
-		if not self.midline and len(rest) <= MAX_LINE and self.may_be_a_log(rest):
+		# The blanks a line starts with are held too: the line may be a log, and the line of dots
+		# above it starts at the margin, not after them
+		if not self.midline and len(rest) <= MAX_LINE and (not rest.strip() or self.may_be_a_log(rest)):
 			self.held = rest
 		else:
 			out.append((rest, False))
-			# blanks are not yet the start of a line: what comes after them may still be a log
-			self.midline = self.midline or bool(rest.strip())
+			self.midline = True
+			self.ruled = self.ruled or bool(CONTROL.sub('', rest).strip())
 
 	def may_be_a_log(self, rest):
 		'''Whether the start of a line is worth holding until its end
@@ -621,11 +757,23 @@ class Stream:
 			text = plain_of(line) if record is None else None
 			self.header = header_of(text) if text else None
 		formatted = self.formatted(record, ending) if record else None
-		out.append((line + ending, False) if formatted is None else (formatted + ending, True))
+		if formatted is None:
+			out.append((line + ending, False))
+		else:
+			out.append(((self.rule() + ending if self.ruled else '') + formatted + ending, True))
+		self.ruled = self.ruled or bool(CONTROL.sub('', line).strip())
+
+	def rule(self):
+		'''The line between two logs: dots across the output, one short of its width so a terminal does not wrap it'''
+		try:
+			columns = int(self.columns)
+		except (TypeError, ValueError):
+			columns = COLUMNS
+		return paint(RULE * max(8, min(columns, 400) - 1), DIM, self.colors)
 
 	def formatted(self, record, newline):
 		try:
-			text = shown(record.fields, self.mode, self.colors, newline)
+			text = shown(record.fields, self.mode, self.colors, newline, self.widths)
 		except RecursionError:
 			return None
 		if not text:

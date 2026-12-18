@@ -30,6 +30,9 @@ class SizedView:
 	def viewport_extent(self):
 		return (1000, 23 if self.is_strip else self.height or 0)
 
+	def size(self):
+		return 0
+
 	def is_valid(self):
 		return True
 

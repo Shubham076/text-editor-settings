@@ -36,6 +36,34 @@ class StripChipsTests(unittest.TestCase):
 		self.ui.render()
 		return self.ui.phantoms.update.call_args.args[0][0][1]
 
+	def test_a_strip_with_a_point_in_it_is_two_cells_and_the_switchers_list_opens_between_them(self):
+		names = ['ps-service-number-{}'.format(index) for index in range(8)]
+		self.configure(names, names[7], running=names)
+		whole = self.strip_html(width=860)
+		strip = self.make_strip()
+		strip.viewport_extent.return_value = (860, 22)
+		strip.size.return_value = 1
+		self.sublime.PhantomSet = Mock(side_effect=[Mock(), Mock()])
+		self.ui = self.make_ui(header_view=strip)
+		self.ui.render()
+		cells = [phantom[1] for phantom in self.ui.phantoms.update.call_args.args[0]]
+		self.assertEqual(len(cells), 2)
+		left, right = (cell.split('<body', 1)[1] for cell in cells)
+		# the tabs in the first cell, and the second starts with the switcher; nothing is drawn twice or lost
+		self.assertEqual(self.chips(left) + self.chips(right), self.chips(whole))
+		self.assertTrue(all(css.startswith('cfg') and 'more' not in css for css, _ in self.chips(left)))
+		self.assertIn('more selector', self.chips(right)[0][0])
+		self.assertIn('padding-right:0;', left)
+		# the two cells are as wide as the one was
+		width = lambda html: int(html.split('strip" style="width:', 1)[1].split('px', 1)[0])
+		self.assertEqual(width(left) + width(right), width(whole.split('<body', 1)[1]))
+		hidden = [entry for entry in self.ui.toolbar.chip_items() if not entry[2]][:2]
+		self.ui.toolbar.show_sessions(hidden)
+		self.assertEqual(strip.show_popup.call_args.kwargs['location'], 0)
+		# the other menus stay at the end of the bar, where their buttons are
+		self.ui.toolbar.show_more()
+		self.assertEqual(strip.show_popup.call_args.kwargs['location'], 1)
+
 	def chips(self, html):
 		"""(css class, title) of every chip, in the order drawn"""
 		chips = []

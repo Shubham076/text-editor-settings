@@ -265,11 +265,21 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		# a change of the setting applies from the next line on; turned off, what is held goes out first
 		held = stream.flush() if mode != stream.mode else []
 		stream.mode = mode
+		stream.columns = self.log_columns()
 		pieces = held + stream.feed(output)
 		if stream.pending:
 			self._log_revision = revision = getattr(self, '_log_revision', 0) + 1
 			sublime.set_timeout(lambda: self.flush_log_partial(type, revision), LOG_PARTIAL_DELAY_MS)
 		return pieces
+
+	def log_columns(self) -> int:
+		'''How many characters wide the console is: the line of dots between two logs is that long'''
+		try:
+			width = self.view.viewport_extent()[0] / self.view.em_width()
+		except Exception:
+			return log_formatting.COLUMNS
+		# a console that is not on screen has no width yet
+		return int(width) if width >= 20 else log_formatting.COLUMNS
 
 	def flush_log_partial(self, type: str, revision: int) -> None:
 		# more output since: the line is still arriving, and that output asked again

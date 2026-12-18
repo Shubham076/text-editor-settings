@@ -18,6 +18,10 @@ spec.loader.exec_module(log_formatting)
 INFO = '{"level":"info","ts":"2026-11-26T10:32:01.123Z","msg":"request completed","method":"GET","status":200,"user":{"id":42,"roles":["admin","dev"]}}'
 
 
+# the line between two logs, of a stream as wide as `Stream` is when it is not told
+RULE = log_formatting.RULE * (log_formatting.COLUMNS - 1)
+
+
 def plain(line, mode='compact'):
 	return log_formatting.format_line(line, mode, colors=False)
 
@@ -29,10 +33,56 @@ class FormatTests(unittest.TestCase):
 	def test_fields_puts_each_field_on_a_line_of_its_own(self):
 		self.assertEqual(plain(INFO, 'fields').split('\n'), [
 			'10:32:01.123 INFO  request completed',
-			'    method  GET',
-			'    status  200',
-			'    user    {id: 42, roles: [admin, dev]}',
+			'    method         GET',
+			'    status         200',
+			'    user           {id: 42, roles: [admin, dev]}',
 		])
+
+	def test_the_values_of_the_fields_are_under_the_message(self):
+		lines = plain(INFO, 'fields').split('\n')
+		self.assertEqual(lines[0].index('request'), lines[1].index('GET'))
+
+	def test_a_name_longer_than_the_rest_widens_the_column_and_a_very_long_one_does_not(self):
+		lines = plain('{"msg":"m","a":1,"sixteen_letters_":2,"' + 'x' * 40 + '":3}', 'fields').split('\n')
+		self.assertEqual(lines[1:], ['    a                 1', '    sixteen_letters_  2', '    ' + 'x' * 40 + '  3'])
+
+	def test_yaml_is_the_log_as_yaml_with_the_values_in_a_column(self):
+		self.assertEqual(plain(INFO, 'yaml').split('\n'), [
+			'level:  info',
+			'ts:     2026-11-26T10:32:01.123Z',
+			'msg:    request completed',
+			'method: GET',
+			'status: 200',
+			'user:',
+			'  id: 42',
+			'  roles:',
+			'    - admin',
+			'    - dev',
+		])
+
+	def test_yaml_quotes_what_would_not_read_as_the_same_string(self):
+		line = json.dumps({'a': 'kafkajs: Starting', 'b': '200', 'c': 'true', 'd': '', 'e': '- x', 'f': 'plain text', 'g': 'two\nlines', 'h': [], 'i': {}, 'j': None, 'k: l': 1, 'm': [{'n': 1, 'o': 2}]})
+		self.assertEqual(plain(line, 'yaml').split('\n'), [
+			'a:      "kafkajs: Starting"',
+			'b:      "200"',
+			'c:      "true"',
+			'd:      ""',
+			'e:      "- x"',
+			'f:      plain text',
+			'g: |',
+			'  two',
+			'  lines',
+			'h:      []',
+			'i:      {}',
+			'j:      null',
+			'"k: l": 1',
+			'm:',
+			'  - n: 1',
+			'    o: 2',
+		])
+
+	def test_the_time_is_not_dimmed(self):
+		self.assertTrue(log_formatting.format_line(INFO, 'compact').startswith('10:32:01.123 '))
 
 	def test_pretty_is_still_the_same_json(self):
 		tricky = json.dumps({'level': 'warn', 'msg': 'a "quoted" \\ value\n\twith lines', 'n': [1, {'k': None}], 'empty': {}, 'unicode': 'héllo ✓'})
@@ -126,7 +176,7 @@ class StreamTests(unittest.TestCase):
 		stream = log_formatting.Stream('compact', colors=False)
 		self.assertEqual(stream.feed('before\n{"msg":"he'), [('before\n', False)])
 		self.assertTrue(stream.pending)
-		self.assertEqual(stream.feed('llo","k":1}\nafter'), [('hello  k=1\n', True), ('after', False)])
+		self.assertEqual(stream.feed('llo","k":1}\nafter'), [(RULE + '\nhello  k=1\n', True), ('after', False)])
 		self.assertFalse(stream.pending)
 
 	def test_what_cannot_start_an_object_is_never_held(self):
@@ -188,6 +238,29 @@ class KindsOfLogTests(unittest.TestCase):
 			self.assertIsNotNone(record, line)
 			self.assertEqual((record.kind, dict(record.fields)), ('text', expected), line)
 
+	def test_a_zone_after_the_time_and_a_process_after_the_level_are_not_the_message(self):
+		for line, expected in (
+			('[13:59:45.690 +0530] INFO: [connectToRedis] Attempting to connect to Redis...', {'time': '13:59:45.690 +0530', 'level': 'INFO', 'service': 'connectToRedis', 'msg': 'Attempting to connect to Redis...'}),
+			('[2026-12-18 13:59:46.224 +05:30] WARN (4821): slow', {'time': '2026-12-18 13:59:46.224 +05:30', 'level': 'WARN', 'pid': '4821', 'msg': 'slow'}),
+			('[13:59:46.224] INFO (api/4821): started', {'time': '13:59:46.224', 'level': 'INFO', 'service': 'api', 'pid': '4821', 'msg': 'started'}),
+			('13:59:46 - 5 retries left', {'time': '13:59:46', 'msg': '5 retries left'}),
+		):
+			record = log_formatting.record_of(line)
+			self.assertEqual((record.kind, dict(record.fields)), ('text', expected), line)
+		self.assertEqual(plain('[13:59:45.690 +0530] INFO: [connectToRedis] Attempting'), '13:59:45.690 INFO  Attempting  service=connectToRedis')
+
+	def test_a_line_of_dots_is_between_two_logs_and_what_a_log_has_under_it_stays_with_it(self):
+		text = 'starting\n{"msg":"a"}\n    at main.js:3\n\n  {"msg":"b"}\n'
+		self.assertEqual(run(text, 'compact')[1], 'starting\n' + RULE + '\na\n    at main.js:3\n\n' + RULE + '\n  b\n')
+		self.assertEqual(run('{"msg":"a"}\n{"msg":"b"}\n', 'compact', columns=12)[1], 'a\n' + log_formatting.RULE * 11 + '\nb\n')
+		self.assertEqual(run('{"msg":"a"}\n{"msg":"b"}\n', 'normal')[1], '{"msg":"a"}\n{"msg":"b"}\n')
+
+	def test_the_fields_of_every_log_of_a_stream_are_in_one_column(self):
+		_, out = run('{"msg":"a","a_rather_long_name":1}\n{"msg":"b","k":2}\n', 'fields')
+		self.assertEqual(out.split('\n')[4], '    k                   2')
+		_, out = run('{"a_rather_long_name":1}\n{"k":2}\n', 'yaml')
+		self.assertEqual(out.split('\n')[2], 'k:                  2')
+
 	def test_text_that_does_not_start_as_a_log_is_left_alone(self):
 		for line in ('Starting the server', 'Traceback (most recent call last):', '  File "x.py", line 3', 'ValueError: bad', 'Error in the config', 'Listening: 8080', '', '   ', '100% done'):
 			self.assertIsNone(log_formatting.record_of(line), line)
@@ -205,9 +278,9 @@ class KindsOfLogTests(unittest.TestCase):
 
 	def test_the_first_line_of_a_csv_or_a_tsv_is_the_names_of_the_rest(self):
 		_, out = run('time,level,msg,code\n2026-11-30T10:16:58.219Z,debug,"hello, world",200\nnot a row\n', 'compact')
-		self.assertEqual(out, 'time,level,msg,code\n10:16:58.219 DEBUG hello, world  code=200\nnot a row\n')
+		self.assertEqual(out, 'time,level,msg,code\n' + RULE + '\n10:16:58.219 DEBUG hello, world  code=200\nnot a row\n')
 		_, out = run('id\tname\n42\tAsha\n', 'compact')
-		self.assertEqual(out, 'id\tname\nid=42 name=Asha\n')
+		self.assertEqual(out, 'id\tname\n' + RULE + '\nid=42 name=Asha\n')
 
 	def test_a_sentence_with_commas_and_a_line_that_is_not_the_first_are_not_names(self):
 		self.assertIsNone(log_formatting.header_of('one, two, three'))
@@ -224,9 +297,10 @@ class KindsOfLogTests(unittest.TestCase):
 	def test_every_mode_but_normal_shows_every_kind(self):
 		text = '{"level":"info","msg":"a"}\n10:17:01 INFO b\nlevel=info msg=c\n'
 		self.assertEqual(run(text, 'normal')[1], text)
-		self.assertEqual(run(text, 'compact')[1], 'INFO  a\n10:17:01 INFO  b\nINFO  c\n')
-		self.assertEqual(run(text, 'fields')[1], 'INFO  a\n10:17:01 INFO  b\nINFO  c\n')
-		self.assertEqual([json.loads(piece) for piece in run(text, 'pretty')[1].replace('}\n{', '}\x00{').split('\x00')],
+		self.assertEqual(run(text, 'compact')[1], 'INFO  a\n' + RULE + '\n10:17:01 INFO  b\n' + RULE + '\nINFO  c\n')
+		self.assertEqual(run(text, 'fields')[1], 'INFO  a\n' + RULE + '\n10:17:01 INFO  b\n' + RULE + '\nINFO  c\n')
+		self.assertEqual(run(text, 'yaml')[1], 'level: info\nmsg:   a\n' + RULE + '\ntime:  10:17:01\nlevel: INFO\nmsg:   b\n' + RULE + '\nlevel: info\nmsg:   c\n')
+		self.assertEqual([json.loads(piece) for piece in run(text, 'pretty')[1].split(RULE + '\n')],
 			[{'level': 'info', 'msg': 'a'}, {'time': '10:17:01', 'level': 'INFO', 'msg': 'b'}, {'level': 'info', 'msg': 'c'}])
 
 

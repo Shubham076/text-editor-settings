@@ -12,7 +12,7 @@ import zlib
 ICON_SIZES = {
 	'play': 1.2, 'run': 1.2, 'pause': 1.2, 'stop': 1.2, 'restart': 1.2, 'over': 1.2, 'into': 1.2, 'out': 1.2, 'settings': 1.2, 'back': 1.2, 'bug': 1.2,
 	'chevron': 0.8, 'down': 0.8, 'caret-down': 0.8, 'format': 1.0, 'up': 0.8, 'plus': 1.0, 'minus': 1.0, 'close': 0.8, 'chip-close': 0.9, 'edit': 0.9, 'breakpoint': 1.0, 'unchecked': 1.0,
-	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2, 'more': 1.2, 'environment': 1.2, 'back-inline': 1.0, 'log-format': 1.2, 'log-normal': 1.2, 'log-compact': 1.2, 'log-fields': 1.2, 'log-pretty': 1.2,
+	'breakpoints': 1.2, 'tasks': 1.2, 'trash': 1.2, 'to-end': 1.2, 'inline-values': 1.2, 'inline-values-off': 1.2, 'more': 1.2, 'environment': 1.2, 'back-inline': 1.0, 'log-format': 1.2, 'log-normal': 1.2, 'log-compact': 1.2, 'log-fields': 1.2, 'log-pretty': 1.2, 'log-yaml': 1.2,
 	'checked': 1.0, 'box': 1.0, 'breakpoint-condition': 1.0, 'logpoint': 1.0,
 }
 # The buttons of the bar are drawn larger inside their box, about the centre: the shapes keep a
@@ -102,14 +102,18 @@ ICONS = {
 	# how logs are shown: a pair of braces, what a json log is written between
 	'log-format': (('poly', ((9.5, 4), (8, 4), (6.5, 5.5), (6.5, 10.5), (4.5, 12), (6.5, 13.5), (6.5, 18.5), (8, 20), (9.5, 20)), False),
 		('poly', ((14.5, 4), (16, 4), (17.5, 5.5), (17.5, 10.5), (19.5, 12), (17.5, 13.5), (17.5, 18.5), (16, 20), (14.5, 20)), False)),
-	# The four log formats, each a sketch of what it does to a log. Normal: lines as they came,
+	# The log formats, each a sketch of what it does to a log. Normal: lines as they came,
 	# ragged. Compact: one line of fields one after the other. Fields: the message, then a line a
-	# field set in under it. Pretty: json in braces, indented
+	# field set in under it. Pretty: json in braces, indented. Yaml: a name, a colon and a value
+	# a line, the values in a column
 	'log-normal': (('line', (3, 6), (19, 6)), ('line', (3, 10), (13, 10)), ('line', (3, 14), (21, 14)), ('line', (3, 18), (10, 18))),
 	'log-compact': (('line', (3, 12), (7, 12)), ('line', (9.5, 12), (14.5, 12)), ('line', (17, 12), (21, 12)), ('disc', (5, 7), 1.3)),
 	'log-fields': (('line', (3, 5), (21, 5)), ('line', (7, 10), (18, 10)), ('line', (7, 14.5), (20, 14.5)), ('line', (7, 19), (16, 19))),
 	'log-pretty': (('poly', ((7, 4), (5.5, 4), (4, 5.5), (4, 10.5), (2.5, 12), (4, 13.5), (4, 18.5), (5.5, 20), (7, 20)), False),
 		('line', (10, 8), (19, 8)), ('line', (13, 12), (21, 12)), ('line', (10, 16), (17, 16))),
+	'log-yaml': (('line', (3, 6), (7, 6)), ('disc', (9.6, 6), 0.9), ('line', (12.5, 6), (21, 6)),
+		('line', (3, 12), (6, 12)), ('disc', (9.6, 12), 0.9), ('line', (12.5, 12), (18, 12)),
+		('line', (3, 18), (7.5, 18)), ('disc', (9.6, 18), 0.9), ('line', (12.5, 18), (20, 18))),
 	# the strip's menu of everything else: three dots, one above the other
 	'more': (('disc', (12, 5), 1.7), ('disc', (12, 12), 1.7), ('disc', (12, 19), 1.7)),
 	# the back arrow beside a word, in a labelled button: an image stands on the text's baseline, so
