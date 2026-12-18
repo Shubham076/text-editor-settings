@@ -12,8 +12,9 @@ reads, in the `compact` mode, as
 	pretty    the log as json, indented
 	yaml      the log as yaml, `key: value`, the values in a column
 
-Between one log and the next there is a line of dots in every mode but `normal`, so where a log
-of several lines ends is seen at a glance. The fields of the logs are set in one column for the
+Between one log and the next there is a line in every mode but `normal`, so where a log of
+several lines ends is seen at a glance: `dots` set apart (the default), `dashes`, a thin `line`,
+or `none` (`DIVIDERS`). The fields of the logs are set in one column for the
 whole of the output, not one of each log's own.
 
 Every mode but `normal` works on every kind of line that is a log: a json object, a row of a csv
@@ -67,8 +68,11 @@ CYAN = '\x1b[36m'
 KEY = CYAN
 CONSTANT = MAGENTA
 
-# The line between two logs, as many of them as the output is wide (`Stream.columns`)
-RULE = '\u00b7'
+# The line between two logs, repeated across the output (`Stream.columns`). It is there to be
+# found when looked for and not to be read: the dots are three columns apart, since a dot a
+# column in the grey of a comment was a darker line than the logs it was between
+DIVIDERS = ('dots', 'dashes', 'line', 'none')
+RULES = {'dots': '\u00b7  ', 'dashes': '-', 'line': '\u2500'}
 COLUMNS = 80
 # The names of the fields are padded to this at least, which puts the values under the message
 # of a headline that has a time and a level (`10:32:01.123 INFO  message`); the column grows to
@@ -601,6 +605,14 @@ def format_line(line, mode='compact', colors=True, newline='\n'):
 	return record.lead + text.replace(newline, newline + record.lead) if record.lead else text
 
 
+def divider_of(*values):
+	'''The first of `values` that names a line between logs, `dots` when none does'''
+	for value in values:
+		if isinstance(value, str) and value in DIVIDERS:
+			return value
+	return DIVIDERS[0]
+
+
 def mode_of(*values):
 	'''The first of `values` that names a mode, `normal` when none does: a task's own, then the setting'''
 	for value in values:
@@ -628,19 +640,21 @@ class Stream:
 	The first line of the output may be the names of a csv or a tsv: it is shown as it came, and
 	the lines after it that have as many values are its rows.
 
-	Before a log, when anything was shown before it, comes a line of `columns` dots: what a
+	Before a log, when anything was shown before it, comes a line `columns` wide: what a
 	program prints under a log (a stack trace, the fields pino-pretty sets in under its line)
-	stays with the log above the dots. Whoever shows the output sets `columns` to its width.
+	stays with the log above the line. Whoever shows the output sets `columns` to its width
+	and `divider` to what the line is drawn with (`DIVIDERS`).
 
 	With `terminal` the lines end in `\\r\\n` as they came, and nothing is touched while a full
 	screen program (an editor, a pager) has the alternate screen.
 	'''
 
-	def __init__(self, mode='compact', colors=True, terminal=False, columns=COLUMNS):
+	def __init__(self, mode='compact', colors=True, terminal=False, columns=COLUMNS, divider=DIVIDERS[0]):
 		self.mode = mode_of(mode)
 		self.colors = colors
 		self.terminal = terminal
 		self.columns = columns
+		self.divider = divider
 		# something has been shown: the next log has the line of dots above it
 		self.ruled = False
 		# how wide the names of the fields have been set so far, a mode: `column`
@@ -760,16 +774,21 @@ class Stream:
 		if formatted is None:
 			out.append((line + ending, False))
 		else:
-			out.append(((self.rule() + ending if self.ruled else '') + formatted + ending, True))
+			rule = self.rule() if self.ruled else ''
+			out.append(((rule + ending if rule else '') + formatted + ending, True))
 		self.ruled = self.ruled or bool(CONTROL.sub('', line).strip())
 
 	def rule(self):
-		'''The line between two logs: dots across the output, one short of its width so a terminal does not wrap it'''
+		'''The line between two logs, one column short of the output's width so a terminal does not wrap it; nothing for `none`'''
+		pattern = RULES.get(divider_of(self.divider))
+		if not pattern:
+			return ''
 		try:
 			columns = int(self.columns)
 		except (TypeError, ValueError):
 			columns = COLUMNS
-		return paint(RULE * max(8, min(columns, 400) - 1), DIM, self.colors)
+		width = max(8, min(columns, 400) - 1)
+		return paint((pattern * width)[:width].rstrip(), DIM, self.colors)
 
 	def formatted(self, record, newline):
 		try:

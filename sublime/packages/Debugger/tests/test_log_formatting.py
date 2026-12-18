@@ -19,7 +19,7 @@ INFO = '{"level":"info","ts":"2026-11-26T10:32:01.123Z","msg":"request completed
 
 
 # the line between two logs, of a stream as wide as `Stream` is when it is not told
-RULE = log_formatting.RULE * (log_formatting.COLUMNS - 1)
+RULE = log_formatting.Stream(colors=False).rule()
 
 
 def plain(line, mode='compact'):
@@ -252,7 +252,14 @@ class KindsOfLogTests(unittest.TestCase):
 	def test_a_line_of_dots_is_between_two_logs_and_what_a_log_has_under_it_stays_with_it(self):
 		text = 'starting\n{"msg":"a"}\n    at main.js:3\n\n  {"msg":"b"}\n'
 		self.assertEqual(run(text, 'compact')[1], 'starting\n' + RULE + '\na\n    at main.js:3\n\n' + RULE + '\n  b\n')
-		self.assertEqual(run('{"msg":"a"}\n{"msg":"b"}\n', 'compact', columns=12)[1], 'a\n' + log_formatting.RULE * 11 + '\nb\n')
+		self.assertEqual(RULE, ('\u00b7  ' * 27)[:79].rstrip())
+		two = '{"msg":"a"}\n{"msg":"b"}\n'
+		self.assertEqual(run(two, 'compact', columns=12)[1], 'a\n\u00b7  \u00b7  \u00b7  \u00b7\nb\n')
+		self.assertEqual(run(two, 'compact', columns=12, divider='dashes')[1], 'a\n' + '-' * 11 + '\nb\n')
+		self.assertEqual(run(two, 'compact', columns=12, divider='line')[1], 'a\n' + '\u2500' * 11 + '\nb\n')
+		self.assertEqual(run(two, 'compact', divider='none')[1], 'a\nb\n')
+		self.assertEqual(run(two, 'compact', divider='wavy')[1], 'a\n' + RULE + '\nb\n')
+		self.assertEqual(log_formatting.divider_of(None, 'line', 'dashes'), 'line')
 		self.assertEqual(run('{"msg":"a"}\n{"msg":"b"}\n', 'normal')[1], '{"msg":"a"}\n{"msg":"b"}\n')
 
 	def test_the_fields_of_every_log_of_a_stream_are_in_one_column(self):

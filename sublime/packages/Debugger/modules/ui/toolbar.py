@@ -332,7 +332,41 @@ class Toolbar:
 			handlers[key] = partial(self.set_log_format, value)
 			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}</a></div>'.format(key, escape(label, quote=True),
 				ui.slot(tile, self.LOG_TILE + 0.9), ui.slot(text, label_width), ui.slot(tick, 1.5, 'right')))
+		# under a rule, the line between two logs: a row a kind, a sample of it where the formats
+		# have their tile, and a tick on the one in use
+		html.append('<div class="menu-rule"></div>')
+		divider = self.log_divider()
+		for value, label, sample in self.LOG_DIVIDERS:
+			chosen = value == divider
+			key = str(len(handlers))
+			handlers[key] = partial(self.set_log_divider, value)
+			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}</a></div>'.format(key, escape('Divider: ' + label.lower(), quote=True),
+				ui.slot('<span class="menu-hint">{}</span>'.format(sample), self.LOG_TILE + 0.9),
+				ui.slot('<b>{}</b>'.format(label) if chosen else label, label_width), ui.slot('&#10003;' if chosen else '', 1.5, 'right')))
 		return self.menu_document(''.join(html))
+
+	# (value, label, sample) of the lines there can be between two logs: the `log_divider` setting
+	LOG_DIVIDERS = (('dots', 'Dots', '&#183;&nbsp;&#183;&nbsp;&#183;'), ('dashes', 'Dashes', '---'), ('line', 'Thin line', '&#9472;&#9472;&#9472;'), ('none', 'No divider', ''))
+
+	def log_divider(self):
+		value = getattr(Settings, 'log_divider', None)
+		return value if value in [divider for divider, _, _ in self.LOG_DIVIDERS] else 'dots'
+
+	def set_log_divider(self, value):
+		"""Sets `log_divider`, which the consoles follow from their next log, and Terminus's setting of the same name
+
+		The terminals are Terminus's and read its setting as they print, so the two are kept the
+		same: one choice for the line, wherever the logs are shown.
+		"""
+		Settings.log_divider = value
+		try:
+			terminus = sublime.load_settings('Terminus.sublime-settings')
+			if terminus.get('log_divider') != value:
+				terminus.set('log_divider', value)
+				sublime.save_settings('Terminus.sublime-settings')
+		except Exception:
+			pass
+		self.ui.invalidate()
 
 	def set_log_format(self, mode):
 		"""Sets `log_formatting`, which the consoles follow from their next line, and the terminal on screen too

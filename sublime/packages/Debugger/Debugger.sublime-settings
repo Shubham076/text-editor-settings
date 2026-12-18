@@ -66,6 +66,10 @@
 		// A configuration or a task can set its own with a `log_formatting` key.
 		"log_formatting": "normal",
 
+		// The line between one log and the next when `log_formatting` is not "normal".
+		// "dots" (the default): dots set apart. "dashes": `-----`. "line": a thin line. "none": no line.
+		"log_divider": "dots",
+
 		// Limits the number of lines allowed in the console before lines are removed
 		"scrollback_limit": 2000,
 	},

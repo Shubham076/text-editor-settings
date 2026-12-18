@@ -266,6 +266,7 @@ class ConsoleOutputPanel(OutputPanel, dap.Console):
 		held = stream.flush() if mode != stream.mode else []
 		stream.mode = mode
 		stream.columns = self.log_columns()
+		stream.divider = getattr(Settings, 'log_divider', None)
 		pieces = held + stream.feed(output)
 		if stream.pending:
 			self._log_revision = revision = getattr(self, '_log_revision', 0) + 1

@@ -312,6 +312,14 @@ class Settings:
 		A configuration or a task can set its own with a `log_formatting` key.
 		""",
 	)
+	log_divider = Setting[str](
+		key='console.log_divider',
+		default='dots',
+		description="""
+		The line between one log and the next when `log_formatting` is not "normal".
+		"dots" (the default): dots set apart. "dashes": `-----`. "line": a thin line. "none": no line.
+		""",
+	)
 	console_scrollback_limit = Setting[int](
 		key='console.scrollback_limit',
 		default=2000,

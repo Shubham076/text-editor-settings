@@ -167,6 +167,8 @@ class Terminal:
                     logger.debug("receieved: {}".format(data[0]))
                     # the line of dots between two logs is as wide as the terminal is now
                     self.log_formatting.columns = self.screen.columns
+                    self.log_formatting.divider = sublime.load_settings(
+                        "Terminus.sublime-settings").get("log_divider")
                     self.stream.feed(self.log_formatting.feed_text(data[0]))
                     data[0] = ""
                     idle[0] = 0

@@ -148,11 +148,16 @@
     //   "fields"   the time, level and message, then one line for each field
     //   "pretty"   the log as json, indented
     //   "yaml"     the log as yaml, `key: value`, the values in a column
-    // Every one but "normal" puts a line of dots between one log and the next.
+    // Every one but "normal" puts a line between one log and the next: `log_divider`.
     // Applies to terminals opened after the change. A shell config can have its own
     // "log_formatting", and `terminus_open` takes it as an argument, which comes first:
     // the Debugger passes its own `log_formatting` setting for the terminals it opens.
     "log_formatting": "normal",
+
+    // The line between one log and the next when `log_formatting` is not "normal":
+    // "dots" (dots set apart, the default), "dashes" (-----), "line" (a thin line) or "none".
+    // Read as the terminal prints, so a change shows from the next log on.
+    "log_divider": "dots",
 
     // a terminal in a panel follows the window: when the project or folder of the window is
     // switched, a shell at its prompt is sent a `cd` to the new folder. A terminal with a

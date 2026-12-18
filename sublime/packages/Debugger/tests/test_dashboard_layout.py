@@ -340,8 +340,12 @@ class DashboardLayoutTests(unittest.TestCase):
 		handlers = {}
 		toolbar = ui.toolbar
 		html = toolbar.log_formats_html(toolbar.log_mode(), handlers)
-		self.assertEqual(len(handlers), 5)
-		self.assertEqual(html.count('&#10003;'), 1)
+		# the five formats, then the four lines there can be between two logs
+		self.assertEqual(len(handlers), 9)
+		self.assertEqual(html.count('&#10003;'), 2)
+		self.assertIn('<b>Dots</b>', html)
+		handlers['7']()
+		self.assertEqual(self.settings.log_divider, 'line')
 		self.assertIn('<b>Normal</b>', html)
 		# each format on a tile of its own, the hint on the line under the label
 		self.assertEqual(html.count('data:image/png'), 5)
