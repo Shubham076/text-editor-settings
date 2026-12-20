@@ -1,5 +1,5 @@
-# rhun configuration. Also editable from Settings (ctrl+,).
-# Changes are picked up while rhun is running.
+# flint configuration. Also editable from Settings (ctrl+,).
+# Changes are picked up while flint is running.
 
 [ui]
 follow_system = false

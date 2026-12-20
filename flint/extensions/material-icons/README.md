@@ -21,4 +21,4 @@ https://open-vsx.org/extension/PKief/material-icon-theme, unzip it, then
 
     python3 tools/port.py /path/to/unzipped/extension
 
-Installed by a symlink: `~/.config/rhun/extensions/shubham076/material-icons` -> this folder.
+Installed by a symlink: `~/.config/flint/extensions/shubham076/material-icons` -> this folder.

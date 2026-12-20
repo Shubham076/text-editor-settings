@@ -20,4 +20,4 @@ Regenerate (macOS, needs `swiftc`):
     git clone --depth 1 https://github.com/BenjaminHalko/flow-icons-zed /tmp/flow-icons-zed
     python3 tools/port.py /tmp/flow-icons-zed
 
-Installed by a symlink: `~/.config/rhun/extensions/shubham076/flow-icons` -> this folder.
+Installed by a symlink: `~/.config/flint/extensions/shubham076/flow-icons` -> this folder.
