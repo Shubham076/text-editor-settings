@@ -16,6 +16,8 @@ agents_panel = false
 agents_width = 430
 panel_full_width = true
 tooltips = true
+breadcrumbs = true
+tab_cards = true
 auto_hide_scrollbars = true
 decorations = server
 scroll_sensitivity = 1.0
@@ -97,7 +99,7 @@ font_size = 15
 font = 
 line_height = 1.65
 scrollback = 10000
-height = 427
+height = 556
 
 [git]
 enabled = true
