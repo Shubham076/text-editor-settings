@@ -348,7 +348,8 @@ class DashboardLayoutTests(unittest.TestCase):
 		self.assertEqual(self.settings.log_divider, 'line')
 		self.assertIn('<b>Normal</b>', html)
 		# each format on a tile of its own, the hint on the line under the label
-		self.assertEqual(html.count('data:image/png'), 5)
+		self.assertEqual(html.count('data:image/png'), 9)
+		self.assertIn('<div class="menu-hint">a thin rule</div>', html)
 		self.assertIn('<div class="menu-hint">indented json</div>', html)
 		handlers['1']()
 		self.assertEqual(self.settings.log_formatting, 'compact')

@@ -320,7 +320,7 @@ class Toolbar:
 		"""
 		ui = self.ui
 		size = ui.px(self.LOG_TILE)
-		label_width = max(max(len(label), len(hint)) for _, label, hint in self.LOG_FORMATS) * CH + 1.5
+		label_width = max(max(len(label), len(hint)) for _, label, hint in self.LOG_FORMATS + self.LOG_DIVIDERS) * CH + 1.5
 		html = []
 		for value, label, hint in self.LOG_FORMATS:
 			colour = ui.palette.get(self.LOG_HUES[value]) or ui.palette['foreground']
@@ -331,22 +331,28 @@ class Toolbar:
 			key = str(len(handlers))
 			handlers[key] = partial(self.set_log_format, value)
 			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}</a></div>'.format(key, escape(label, quote=True),
-				ui.slot(tile, self.LOG_TILE + 0.9), ui.slot(text, label_width), ui.slot(tick, 1.5, 'right')))
-		# under a rule, the line between two logs: a row a kind, a sample of it where the formats
-		# have their tile, and a tick on the one in use
+				ui.slot(tile, self.LOG_TILE + 0.9), ui.slot(text, label_width), ui.slot(tick, 2.0, 'right')))
+		# Under a rule, the line between two logs, the rows made as the formats' are: a tile with a
+		# sketch of the line, the label and the hint under it, a tick on the one in use. The tiles
+		# are all in one grey, most of the way from the ground to the text: they are one choice, and not
+		# to be taken for more formats
 		html.append('<div class="menu-rule"></div>')
+		foreground, background = ui.palette['foreground'], ui.palette['background']
+		colour = '#' + ''.join('%02x' % round(int(foreground[i:i + 2], 16) * 0.6 + int(background[i:i + 2], 16) * 0.4) for i in (1, 3, 5))
 		divider = self.log_divider()
-		for value, label, sample in self.LOG_DIVIDERS:
+		for value, label, hint in self.LOG_DIVIDERS:
+			tile = '<img class="icon" src="{}" style="width:{}px;height:{}px;">'.format(tile_data_uri('divider-' + value, colour, size * 2), size, size)
 			chosen = value == divider
+			text = '<div>{}</div><div class="menu-hint">{}</div>'.format('<b>{}</b>'.format(label) if chosen else label, escape(hint))
+			tick = '<div>&#10003;</div><div>&nbsp;</div>' if chosen else ''
 			key = str(len(handlers))
 			handlers[key] = partial(self.set_log_divider, value)
 			html.append('<div class="menu-row"><a href="{}" title="{}">{}{}{}</a></div>'.format(key, escape('Divider: ' + label.lower(), quote=True),
-				ui.slot('<span class="menu-hint">{}</span>'.format(sample), self.LOG_TILE + 0.9),
-				ui.slot('<b>{}</b>'.format(label) if chosen else label, label_width), ui.slot('&#10003;' if chosen else '', 1.5, 'right')))
+				ui.slot(tile, self.LOG_TILE + 0.9), ui.slot(text, label_width), ui.slot(tick, 2.0, 'right')))
 		return self.menu_document(''.join(html))
 
-	# (value, label, sample) of the lines there can be between two logs: the `log_divider` setting
-	LOG_DIVIDERS = (('dots', 'Dots', '&#183;&nbsp;&#183;&nbsp;&#183;'), ('dashes', 'Dashes', '---'), ('line', 'Thin line', '&#9472;&#9472;&#9472;'), ('none', 'No divider', ''))
+	# (value, label, hint) of the lines there can be between two logs: the `log_divider` setting
+	LOG_DIVIDERS = (('dots', 'Dots', 'spaced dots'), ('dashes', 'Dashes', 'a row of dashes'), ('line', 'Thin line', 'a thin rule'), ('none', 'No divider', 'nothing between'))
 
 	def log_divider(self):
 		value = getattr(Settings, 'log_divider', None)
