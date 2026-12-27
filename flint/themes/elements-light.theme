@@ -1,27 +1,29 @@
 name = Elements Light
 kind = light
 
-bg             = #ececec
-fg             = #474747
-panel_fg       = #474747
-accent         = #886fa9
-panel          = #e0e0e0
-hover          = #cccccc
-active         = #c7c0d1
-code_bg        = #dadada
-border         = #abb2bf
-popup          = #e5e5e5
-selection      = #d5dbe7
-line_highlight = #d7dee0
-muted          = #636363
-line_number    = #a4a4a4
-cursor         = #404859
-error          = #c6637c
-warning        = #b16b16
-success        = #338485
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #ececec
+fg              = #565e70
+panel_fg        = #565e70
+accent          = #886fa9
+panel           = #e8e8e8
+hover           = #dcdcdc
+active          = #cecece
+code_bg         = #e2e2e2
+border          = #bec6d5
+popup           = #e5e5e5
+selection       = #d5dbe7
+line_highlight  = #d7dee0
+muted           = #666b75
+line_number     = #a4a4a4
+cursor          = #404859
+error           = #c6637c
+warning         = #b16b16
+success         = #338485
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #c2cad9
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #737272
@@ -36,10 +38,12 @@ operator    = #737272
 punctuation = #737272
 preproc     = #886fa9
 builtin     = #886fa9
+variable    = #737272
 attribute   = #b16b16
 tag         = #535e74
 heading     = #936178
 escape      = #4f6f94
+link        = #40857f
 
 [terminal]
 black          = #565e70

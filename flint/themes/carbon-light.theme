@@ -1,27 +1,31 @@
 name = Carbon Light
 kind = light
 
-bg             = #f8f8f8
-fg             = #464c54
-panel_fg       = #464c54
-accent         = #8c7185
-panel          = #eaebec
-hover          = #d4d6d9
-active         = #d0c9cf
-code_bg        = #e3e5e6
-border         = #bdb8a8
-popup          = #f0f0f1
-selection      = #eae0c0
-line_highlight = #eee8d5
-muted          = #64696e
-line_number    = #4d6a86
-cursor         = #6d7783
-error          = #ff4262
-warning        = #a68960
-success        = #6e9b8b
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #f8f8f8
+fg              = #2f3f50
+panel_fg        = #2f3f50
+accent          = #8c7185
+panel           = #f3f3f4
+hover           = #e6e7e9
+active          = #d6d8db
+code_bg         = #ececee
+border          = #d4cebc
+popup           = #f0f0f1
+selection       = #eae0c0
+line_highlight  = #eee8d5
+muted           = #616d7a
+line_number     = #4d6a86
+cursor          = #6d7783
+error           = #ff4262
+warning         = #a68960
+success         = #6e9b8b
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #e1dbc8
+highlight       = #ffc0be
+highlight_write = #cae2dc
+inlay           = #beb7a2
 
 [syntax]
 text        = #6d7783
@@ -36,10 +40,12 @@ operator    = #4d6a86
 punctuation = #6d7783
 preproc     = #8c7185
 builtin     = #8c7185
+variable    = #6d7783
 attribute   = #8c7185
 tag         = #87617e
 heading     = #477883
 escape      = #946b69
+link        = #537a83
 
 [terminal]
 black          = #2f3f50

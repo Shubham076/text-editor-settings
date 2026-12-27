@@ -1,27 +1,31 @@
 name = White Sand
 kind = light
 
-bg             = #eee9e4
-fg             = #454545
-panel_fg       = #454545
-accent         = #b47d54
-panel          = #e2ddd9
-hover          = #cecac7
-active         = #d5c2b4
-code_bg        = #dcd7d3
-border         = #b4ada6
-popup          = #e7e2dd
-selection      = #ded6cf
-line_highlight = #e7ddd5
-muted          = #626160
-line_number    = #9d9d9d
-cursor         = #808080
-error          = #ff4d12
-warning        = #b7a462
-success        = #4a858c
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #eee9e4
+fg              = #585858
+panel_fg        = #585858
+accent          = #b47d54
+panel           = #eae5e0
+hover           = #dedad5
+active          = #d0ccc8
+code_bg         = #e3dfda
+border          = #cac2ba
+popup           = #e7e2dd
+selection       = #ded6cf
+line_highlight  = #e7ddd5
+muted           = #676665
+line_number     = #9d9d9d
+cursor          = #808080
+error           = #ff4d12
+warning         = #b7a462
+success         = #4a858c
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #e1d8cf
+highlight       = #d2dde5
+highlight_write = #e1d8cf
+inlay           = #697024
 
 [syntax]
 text        = #737373
@@ -36,10 +40,12 @@ operator    = #737373
 punctuation = #737373
 preproc     = #b47d54
 builtin     = #b47d54
+variable    = #737373
 attribute   = #747a33
 tag         = #747a33
 heading     = #888655
 escape      = #8f7284
+link        = #8f5e81
 
 [terminal]
 black          = #726e6e

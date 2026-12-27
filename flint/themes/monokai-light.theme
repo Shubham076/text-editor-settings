@@ -1,27 +1,33 @@
 name = Monokai Light
 kind = light
 
-bg             = #faf4f2
-fg             = #494949
-panel_fg       = #494949
-accent         = #79619e
-panel          = #ebe5e3
-hover          = #d2cdcb
-active         = #cbc0d0
-code_bg        = #e3dedc
-border         = #bab4b4
-popup          = #f1ebe9
-selection      = #d3cdcc
-line_highlight = #e0dad9
-muted          = #676665
-line_number    = #bfb9ba
-cursor         = #606060
-error          = #e14775
-warning        = #e16032
-success        = #269d69
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #faf4f2
+fg                 = #606060
+panel_fg           = #606060
+accent             = #79619e
+panel              = #f5efed
+hover              = #e6e1df
+active             = #d4d0ce
+code_bg            = #ede7e5
+border             = #cfc9c8
+popup              = #f1ebe9
+selection          = #d3cdcc
+line_highlight     = #e0dad9
+muted              = #6e6d6c
+line_number        = #bfb9ba
+cursor             = #606060
+error              = #e14775
+warning            = #e16032
+success            = #269d69
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+guide              = #d3cdcc
+line_number_active = #706b6e
+highlight          = #ede7e5
+highlight_write    = #ede7e5
+inlay              = #a59fa0
+inlay_bg           = #ede7e5
 
 [syntax]
 text        = #606060
@@ -36,10 +42,12 @@ operator    = #c6637c
 punctuation = #555555
 preproc     = #79619e
 builtin     = #79619e
+variable    = #606060
 attribute   = #239161
 tag         = #e14775
 heading     = #ab6763
 escape      = #ab6763
+link        = #269d69
 
 [terminal]
 black          = #bfb9ba

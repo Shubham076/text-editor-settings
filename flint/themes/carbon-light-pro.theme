@@ -2,18 +2,18 @@ name = Carbon Light Pro
 kind = light
 
 bg             = #fafafa
-fg             = #464f53
-panel_fg       = #464f53
+fg             = #2f3f50
+panel_fg       = #2f3f50
 accent         = #af828d
-panel          = #ecedee
-hover          = #d5d9da
-active         = #dbcfd3
-code_bg        = #e5e7e8
-border         = #bebaaa
+panel          = #f5f6f6
+hover          = #e7eaea
+active         = #d7dbdc
+code_bg        = #eeeff0
+border         = #d6d1c0
 popup          = #f2f3f3
 selection      = #d0e3f1
 line_highlight = #e6ecec
-muted          = #656b6e
+muted          = #626e7a
 line_number    = #93a1a1
 cursor         = #2aa198
 error          = #dc322f
@@ -22,6 +22,9 @@ success        = #859900
 git_added      = #838a52
 git_modified   = #988765
 git_deleted    = #9a6b6b
+guide          = #eee8d5
+inlay          = #93a1a1
+inlay_bg       = #eee8d5
 
 [syntax]
 text        = #6d7c81
@@ -36,10 +39,12 @@ operator    = #6d7c81
 punctuation = #6d7c81
 preproc     = #9a8171
 builtin     = #af828d
+variable    = #6d7c81
 attribute   = #6d7c81
 tag         = #af828d
 heading     = #8c7a94
 escape      = #9a8171
+link        = #4b7e68
 
 [terminal]
 black          = #657b83

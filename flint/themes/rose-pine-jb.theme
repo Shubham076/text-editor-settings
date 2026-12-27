@@ -1,27 +1,30 @@
 name = Rose Pine JB
 kind = light
 
-bg             = #faf4ed
-fg             = #4b4b4c
-panel_fg       = #4b4b4c
-accent         = #ad7370
-panel          = #ebe6e0
-hover          = #d3cfcb
-active         = #dac6c1
-code_bg        = #e4dfd9
-border         = #b4b6b4
-popup          = #f1ece5
-selection      = #cee1f0
-line_highlight = #eff2ef
-muted          = #696766
-line_number    = #585859
-cursor         = #4fb4d8
-error          = #a66e6e
-warning        = #bb810c
-success        = #4c944c
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #faf4ed
+fg              = #585859
+panel_fg        = #585859
+accent          = #ad7370
+panel           = #f5efe8
+hover           = #e7e2db
+active          = #d6d1cc
+code_bg         = #ede8e1
+border          = #c9ccc9
+popup           = #f1ece5
+selection       = #cee1f0
+line_highlight  = #eff2ef
+muted           = #6e6d6c
+line_number     = #585859
+cursor          = #4fb4d8
+error           = #a66e6e
+warning         = #bb810c
+success         = #4c944c
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #dbdedb
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #686869
@@ -36,10 +39,12 @@ operator    = #686869
 punctuation = #686869
 preproc     = #ad7370
 builtin     = #ad7370
+variable    = #767677
 attribute   = #c3706c
 tag         = #c3706c
 heading     = #4a858c
 escape      = #94765d
+link        = #598392
 
 [terminal]
 black          = #696666

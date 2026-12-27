@@ -1,27 +1,31 @@
 name = Bracket Light Pro
 kind = light
 
-bg             = #f8f8f8
-fg             = #504d4d
-panel_fg       = #504d4d
-accent         = #926998
-panel          = #ebebeb
-hover          = #d6d6d6
-active         = #d2c7d4
-code_bg        = #e5e5e5
-border         = #bcbbbb
-popup          = #f1f0f0
-selection      = #abdffa
-line_highlight = #e4e4e4
-muted          = #6b6a6a
-line_number    = #727070
-cursor         = #797575
-error          = #b64646
-warning        = #c28d22
-success        = #548554
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #f8f8f8
+fg              = #535353
+panel_fg        = #535353
+accent          = #926998
+panel           = #f4f3f3
+hover           = #e8e6e6
+active          = #d9d7d7
+code_bg         = #edecec
+border          = #cecdcd
+popup           = #f1f0f0
+selection       = #abdffa
+line_highlight  = #e4e4e4
+muted           = #6d6d6d
+line_number     = #727070
+cursor          = #797575
+error           = #b64646
+warning         = #c28d22
+success         = #548554
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
+inlay           = #5b5b5b
+inlay_bg        = #bcdaf7
 
 [syntax]
 text        = #797575
@@ -36,10 +40,12 @@ operator    = #797575
 punctuation = #797575
 preproc     = #926998
 builtin     = #926998
+variable    = #797575
 attribute   = #587094
 tag         = #386ac3
 heading     = #587094
 escape      = #9d7146
+link        = #338583
 
 [terminal]
 black          = #5d5c5c

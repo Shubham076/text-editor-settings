@@ -1,27 +1,30 @@
 name = Night Owl Light
 kind = light
 
-bg             = #fbfbfb
-fg             = #4d4f53
-panel_fg       = #4d4f53
-accent         = #b77b79
-panel          = #eeeeef
-hover          = #d9d9db
-active         = #dfcece
-code_bg        = #e8e8e9
-border         = #babbbf
-popup          = #f3f4f4
-selection      = #cee1f0
-line_highlight = #eff2ef
-muted          = #6a6b6e
-line_number    = #5c6166
-cursor         = #4fb4d8
-error          = #b77b79
-warning        = #df8618
-success        = #357b42
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #fbfbfb
+fg              = #5c6166
+panel_fg        = #5c6166
+accent          = #b77b79
+panel           = #f6f7f7
+hover           = #e9ebeb
+active          = #dadcdd
+code_bg         = #eff0f1
+border          = #d1d2d5
+popup           = #f3f4f4
+selection       = #cee1f0
+line_highlight  = #eff2ef
+muted           = #6f7275
+line_number     = #5c6166
+cursor          = #4fb4d8
+error           = #b77b79
+warning         = #df8618
+success         = #357b42
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #dedfe3
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #787c81
@@ -36,10 +39,12 @@ operator    = #9b7cad
 punctuation = #787c81
 preproc     = #b77b79
 builtin     = #6f83ab
+variable    = #787c81
 attribute   = #787c81
 tag         = #9b7cad
 heading     = #9b7cad
 escape      = #b77b79
+link        = #739b95
 
 [terminal]
 black          = #5c6166

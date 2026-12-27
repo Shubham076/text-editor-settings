@@ -1,27 +1,33 @@
 name = Everforest Light
 kind = light
 
-bg             = #f5f4f4
-fg             = #424c52
-panel_fg       = #424c52
-accent         = #838a52
-panel          = #e6e6e7
-hover          = #cdd0d2
-active         = #caccbd
-code_bg        = #dedfe1
-border         = #b9b7a6
-popup          = #ececec
-selection      = #d7dbde
-line_highlight = #e1e5e8
-muted          = #62686b
-line_number    = #bdc3af
-cursor         = #5c6a72
-error          = #f85552
-warning        = #dfa000
-success        = #5e9166
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #f5f4f4
+fg                 = #5c6a72
+panel_fg           = #5c6a72
+accent             = #838a52
+panel              = #f0efef
+hover              = #e1e2e2
+active             = #cfd2d4
+code_bg            = #e8e8e8
+border             = #ccc9b7
+popup              = #ececec
+selection          = #d7dbde
+line_highlight     = #e1e5e8
+muted              = #70787e
+line_number        = #bdc3af
+cursor             = #5c6a72
+error              = #f85552
+warning            = #dfa000
+success            = #5e9166
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+guide              = #edead5
+line_number_active = #5c6a72
+highlight          = #edead5
+highlight_write    = #edead5
+inlay              = #7a7a7a
+inlay_bg           = #cccccc
 
 [syntax]
 text        = #5c6a72
@@ -36,10 +42,12 @@ operator    = #5c6a72
 punctuation = #5c6a72
 preproc     = #af749a
 builtin     = #838a52
+variable    = #5c6a72
 attribute   = #bd8869
 tag         = #a7c080
 heading     = #f85552
 escape      = #5b916b
+link        = #5b916b
 
 [terminal]
 black          = #7c7979

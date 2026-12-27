@@ -86,10 +86,9 @@ STOCK = {
     "#ff6b68", "#a8c023", "#d6bf55", "#5394ec", "#ae8abe", "#299999",
 }
 
-# WCAG contrast the interface text (fg) and dim text (muted) are pushed to, on the panel.
-UI_CONTRAST = 7.0
+# WCAG contrast the dim text (muted) and the dividers are pushed to, on the panel.
 MUTED_CONTRAST = 4.5
-BORDER_CONTRAST = 1.6
+BORDER_CONTRAST = 1.4
 # ANSI hues on a light terminal: JetBrains console colors are often pale pastels that hold
 # up as a solid glyph (a check mark) but wash out in thin letters next to them.
 ANSI_CONTRAST = 4.5
@@ -148,6 +147,15 @@ def darken_to_contrast(color, against, ratio):
         l = max(0.0, l - 0.01)
         out = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(h, l, sat))
     return out
+
+
+def named_color(colors, key):
+    """A theme.json "colors" entry, following names that point at other entries."""
+    seen = set()
+    while key in colors and key not in seen:
+        seen.add(key)
+        key = colors[key]
+    return norm_hex(key) if isinstance(key, str) and key.startswith("#") else None
 
 
 # ------------------------------------------------------------- scheme parsing
@@ -236,12 +244,29 @@ SYNTAX = {
     # rhun's builtin is globals like require/Object/print, which JetBrains paints as
     # function calls; DEFAULT_PREDEFINED_SYMBOL is for true/self and reads wrong here
     "builtin":     ["DEFAULT_FUNCTION_CALL" + FG, "DEFAULT_FUNCTION_DECLARATION" + FG],
+    # names that are none of the above: unset, rhun draws them in the text color, and a scheme
+    # that gives identifiers a shade of their own loses it
+    "variable":    ["DEFAULT_LOCAL_VARIABLE" + FG, "DEFAULT_IDENTIFIER" + FG],
     "attribute":   ["DEFAULT_ATTRIBUTE" + FG, "DEFAULT_METADATA" + FG, "DEFAULT_INSTANCE_FIELD" + FG],
     # only a hue of the scheme's own (build_theme): JetBrains' stock tag is a near-black grey,
     # and a scheme without one would leave tags in the text color
     "tag":         ["DEFAULT_TAG" + FG, "HTML_TAG_NAME" + FG, "XML_TAG_NAME" + FG],
     "heading":     ["MARKDOWN_HEADER_LEVEL_1" + FG, "MARKDOWN_HEADER_LEVEL_2" + FG, "DEFAULT_KEYWORD" + FG],
     "escape":      ["DEFAULT_VALID_STRING_ESCAPE" + FG, "DEFAULT_STRING" + FG],
+    "link":        ["HYPERLINK_ATTRIBUTES" + FG, "DEFAULT_FUNCTION_DECLARATION" + FG],
+}
+
+# Colors rhun derives well enough on its own, written only where the scheme has one: its indent
+# guides, the caret row's line number, search matches, the word under the caret (read and written),
+# and inlay hints' text and pill.
+OPTIONAL_UI = {
+    "guide":              ["INDENT_GUIDE"],
+    "line_number_active": ["LINE_NUMBER_ON_CARET_ROW_COLOR"],
+    "match":              ["TEXT_SEARCH_RESULT_ATTRIBUTES.BACKGROUND", "SEARCH_RESULT_ATTRIBUTES.BACKGROUND"],
+    "highlight":          ["IDENTIFIER_UNDER_CARET_ATTRIBUTES.BACKGROUND"],
+    "highlight_write":    ["WRITE_IDENTIFIER_UNDER_CARET_ATTRIBUTES.BACKGROUND"],
+    "inlay":              ["INLINE_PARAMETER_HINT.FOREGROUND", "INLAY_DEFAULT.FOREGROUND"],
+    "inlay_bg":           ["INLINE_PARAMETER_HINT.BACKGROUND", "INLAY_DEFAULT.BACKGROUND"],
 }
 
 # rhun terminal key -> JetBrains console attribute(s)
@@ -297,26 +322,30 @@ def build_theme(scheme, name, kind, ui_colors):
     success = ansi["green"]
 
     line_highlight = s.first("CARET_ROW_COLOR") or mix(bg, fg, 0.05)
+    # buttons, toggles and links: the scheme's function color (not theme.json's button color,
+    # which was tried and reads worse here)
     accent = syntax["function"] if syntax["function"] != fg else syntax["keyword"]
-    # sidebar, tabs, status bar and settings cards: a step off the editor bg toward
-    # the text, so darker on light themes and lighter on dark ones
-    panel = mix(bg, fg, 0.10 if kind == "light" else 0.07)
-    # JetBrains schemes often use a soft fg that's fine for code but leaves the
-    # interface (tree, tabs, settings) washed out. rhun takes fg for the UI and
-    # syntax "text" for code, so the UI gets a contrast-boosted fg and code keeps
-    # the scheme's own.
-    ui_fg = ensure_contrast(fg, panel, UI_CONTRAST)
+    # sidebar, tabs, status bar and settings cards: a small step off the editor bg
+    # toward the text, so the window reads as one surface (darker on light themes,
+    # lighter on dark ones). A bigger step on a light theme turns the panels grey.
+    panel = mix(bg, fg, 0.035 if kind == "light" else 0.07)
+    # The interface is written in the theme's own foreground (theme.json "colors", what
+    # JetBrains draws its tree and tabs in), else the scheme's text color: a fg darkened
+    # for contrast is a color the theme never had, and the tree and tabs then look
+    # heavier than the editor between them.
+    ui_fg = named_color(ui_colors, "foreground") or fg
     ui = {
         "bg": bg,
         "fg": ui_fg,
         "panel_fg": ui_fg,
         "accent": accent,
         "panel": panel,
-        # rhun derives hover (tree rows, tabs) as panel + 6% fg, which vanishes on grey
-        # light panels, and active (selected row) as panel + 17% accent. Hover stays a
-        # neutral shade, a step stronger; active gets more accent so the two never meet.
-        "hover": mix(panel, fg, 0.18 if kind == "light" else 0.16),
-        "active": mix(panel, accent, 0.28 if kind == "light" else 0.32),
+        # rhun derives hover (tree rows, tabs) as panel + 6% fg and active (selected row)
+        # as panel + 17% accent. On a light theme both are neutral shades of the panel,
+        # hover a light one and active a clear step past it: an accent tint under the
+        # selected row is one more hue in the sidebar. Dark themes keep the tint.
+        "hover": mix(panel, fg, 0.10 if kind == "light" else 0.16),
+        "active": mix(panel, fg, 0.22) if kind == "light" else mix(panel, accent, 0.32),
         # Markdown previews: the ground under code spans, code blocks and a table's
         # heading. Much lighter than hover, but still a step off the panel, since a
         # preview can sit on the editor's bg or on a panel.
@@ -342,7 +371,9 @@ def build_theme(scheme, name, kind, ui_colors):
         "line_highlight": line_highlight,
         # rhun derives muted (inactive tabs, sidebar headers) as fg 43% toward bg,
         # which is too faint on light themes whose fg is already soft
-        "muted": ensure_contrast(mix(ui_fg, bg, 0.25 if kind == "light" else 0.3), panel, MUTED_CONTRAST),
+        # (the floor never asks for more than the text itself has, or muted ends up darker)
+        "muted": ensure_contrast(mix(ui_fg, bg, 0.25 if kind == "light" else 0.3), panel,
+                                 min(MUTED_CONTRAST, contrast(ui_fg, panel) * 0.8)),
         "line_number": s.first("LINE_NUMBERS_COLOR") or syntax["comment"],
         "cursor": s.first("CARET_COLOR") or fg,
         # text and knob on accent (buttons, the on toggle). rhun picks near-black or
@@ -352,6 +383,10 @@ def build_theme(scheme, name, kind, ui_colors):
         "warning": warning,
         "success": success,
         **GIT_COLORS[kind],
+        # (a search match has to show: a scheme that marks matches with an outline gives a
+        # ground too close to the editor's, and rhun's own derived color is used instead)
+        **{k: v for k, v in ((k, s.first(*keys)) for k, keys in OPTIONAL_UI.items())
+           if v and (k != "match" or contrast(v, bg) >= 1.2)},
     }
 
     dim = lambda c: mix(c, bg, 0.15)

@@ -1,27 +1,30 @@
 name = Solarized Light JB
 kind = light
 
-bg             = #f8f6f2
-fg             = #4a4a54
-panel_fg       = #4a4a54
-accent         = #648e8f
-panel          = #eae9e7
-hover          = #d4d3d4
-active         = #c4d0ce
-code_bg        = #e3e2e1
-border         = #cab7a1
-popup          = #f0eeeb
-selection      = #f8e1c6
-line_highlight = #e4ebf2
-muted          = #68676d
-line_number    = #707080
-cursor         = #707080
-error          = #a93b3b
-warning        = #b58900
-success        = #397b44
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #f8f6f2
+fg              = #707080
+panel_fg        = #707080
+accent          = #648e8f
+panel           = #f3f1ee
+hover           = #e6e4e3
+active          = #d6d5d6
+code_bg         = #eceae8
+border          = #dec9b1
+popup           = #f0eeeb
+selection       = #f8e1c6
+line_highlight  = #e4ebf2
+muted           = #808089
+line_number     = #707080
+cursor          = #707080
+error           = #a93b3b
+warning         = #b58900
+success         = #397b44
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #f1dac0
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #707080
@@ -36,10 +39,12 @@ operator    = #707080
 punctuation = #707080
 preproc     = #648e8f
 builtin     = #648e8f
+variable    = #707080
 attribute   = #707080
 tag         = #bf7958
 heading     = #a9776d
 escape      = #b58900
+link        = #648e8f
 
 [terminal]
 black          = #707080

@@ -1,27 +1,30 @@
 name = Ayu Light JB
 kind = light
 
-bg             = #f8f9fa
-fg             = #484c50
-panel_fg       = #484c50
-accent         = #4f8889
-panel          = #e9eaec
-hover          = #d1d2d5
-active         = #becfd0
-code_bg        = #e2e3e5
-border         = #b6b8ba
-popup          = #eff0f2
-selection      = #cee1f0
-line_highlight = #dee1e5
-muted          = #66696b
-line_number    = #757b80
-cursor         = #d68c67
-error          = #f51818
-warning        = #f29718
-success        = #769f00
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #f8f9fa
+fg              = #61676c
+panel_fg        = #61676c
+accent          = #4f8889
+panel           = #f3f4f5
+hover           = #e4e6e7
+active          = #d3d5d7
+code_bg         = #ebeced
+border          = #ccced0
+popup           = #eff0f2
+selection       = #cee1f0
+line_highlight  = #dee1e5
+muted           = #717679
+line_number     = #757b80
+cursor          = #d68c67
+error           = #f51818
+warning         = #f29718
+success         = #769f00
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+guide           = #d9dbdd
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #61676c
@@ -36,10 +39,12 @@ operator    = #cc8866
 punctuation = #61676c
 preproc     = #4f8889
 builtin     = #4f8889
+variable    = #61676c
 attribute   = #cc8866
 tag         = #4f8889
 heading     = #cc8866
 escape      = #749123
+link        = #449393
 
 [terminal]
 black          = #f8f9fa

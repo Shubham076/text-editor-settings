@@ -1,27 +1,32 @@
 name = Autumn
 kind = light
 
-bg             = #faf9f9
-fg             = #524c4c
-panel_fg       = #524c4c
-accent         = #a65e6d
-panel          = #ecebeb
-hover          = #d6d4d4
-active         = #d8c4c8
-code_bg        = #e5e4e4
-border         = #c2bab2
-popup          = #f2f1f1
-selection      = #dae5cd
-line_highlight = #f6eedb
-muted          = #6d6969
-line_number    = #a98837
-cursor         = #6b9a24
-error          = #d56666
-warning        = #d6b140
-success        = #067d17
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #faf9f9
+fg                 = #535353
+panel_fg           = #535353
+accent             = #a65e6d
+panel              = #f5f4f4
+hover              = #e8e6e6
+active             = #d8d5d5
+code_bg            = #eeecec
+border             = #d6cdc3
+popup              = #f2f1f1
+selection          = #dae5cd
+line_highlight     = #f6eedb
+muted              = #707070
+line_number        = #a98837
+cursor             = #6b9a24
+error              = #d56666
+warning            = #d6b140
+success            = #067d17
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+guide              = #f3e9de
+line_number_active = #517e21
+highlight          = #cceebf
+highlight_write    = #f6e9b6
+inlay              = #545454
 
 [syntax]
 text        = #726969
@@ -36,10 +41,12 @@ operator    = #726969
 punctuation = #726969
 preproc     = #773918
 builtin     = #9f5161
+variable    = #726969
 attribute   = #b0633a
 tag         = #be5f3e
 heading     = #3c8491
 escape      = #4d7549
+link        = #2876a6
 
 [terminal]
 black          = #544c4c

@@ -1,27 +1,32 @@
 name = Brackets Light
 kind = light
 
-bg             = #fdfeff
-fg             = #4a5157
-panel_fg       = #4a5157
-accent         = #a17474
-panel          = #eff1f3
-hover          = #d9dce0
-active         = #d9cecf
-code_bg        = #e8ebed
-border         = #b5bdca
-popup          = #f5f6f8
-selection      = #d4dde7
-line_highlight = #e6edf5
-muted          = #696d72
-line_number    = #7d9aa6
-cursor         = #467196
-error          = #d56666
-warning        = #d6b140
-success        = #93d193
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #fdfeff
+fg                 = #0e3448
+panel_fg           = #0e3448
+accent             = #a17474
+panel              = #f8fafb
+hover              = #ebeef0
+active             = #dbdfe2
+code_bg            = #f1f3f5
+border             = #cbd5e2
+popup              = #f5f6f8
+selection          = #d4dde7
+line_highlight     = #e6edf5
+muted              = #4a6676
+line_number        = #7d9aa6
+cursor             = #467196
+error              = #d56666
+warning            = #d6b140
+success            = #93d193
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+guide              = #dde7f6
+line_number_active = #114156
+highlight          = #f7dec9
+highlight_write    = #f7e8c9
+inlay              = #545454
 
 [syntax]
 text        = #747e88
@@ -36,10 +41,12 @@ operator    = #747e88
 punctuation = #747e88
 preproc     = #a17474
 builtin     = #a17474
+variable    = #747e88
 attribute   = #2e674f
 tag         = #8d5f5d
 heading     = #6c8c80
 escape      = #8c7f62
+link        = #647b8d
 
 [terminal]
 black          = #fdfeff

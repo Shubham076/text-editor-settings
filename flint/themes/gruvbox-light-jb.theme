@@ -1,27 +1,33 @@
 name = Gruvbox Light JB
 kind = light
 
-bg             = #fffcf3
-fg             = #61493b
-panel_fg       = #61493b
-accent         = #6c782e
-panel          = #f3ede3
-hover          = #dfd4c9
-active         = #cdccb0
-code_bg        = #ede5db
-border         = #cabb99
-popup          = #f8f3e9
-selection      = #fff0cc
-line_highlight = #f2efe6
-muted          = #78685c
-line_number    = #a89984
-cursor         = #836350
-error          = #c14a4a
-warning        = #b47109
-success        = #6c782e
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #fffcf3
+fg                 = #836350
+panel_fg           = #836350
+accent             = #6c782e
+panel              = #fbf7ed
+hover              = #efe8dd
+active             = #e1d6ca
+code_bg            = #f4efe4
+border             = #e1d1ab
+popup              = #f8f3e9
+selection          = #fff0cc
+line_highlight     = #f2efe6
+muted              = #887366
+line_number        = #a89984
+cursor             = #836350
+error              = #c14a4a
+warning            = #b47109
+success            = #6c782e
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+line_number_active = #836350
+match              = #d3d5b8
+highlight          = #d3d5b8
+highlight_write    = #d7d9ae
+inlay              = #836350
+inlay_bg           = #d5c4a1
 
 [syntax]
 text        = #836350
@@ -36,10 +42,12 @@ operator    = #836350
 punctuation = #836350
 preproc     = #4c7a5d
 builtin     = #6c782e
+variable    = #836350
 attribute   = #928374
 tag         = #b47109
 heading     = #c14a4a
 escape      = #b47109
+link        = #4c7a5d
 
 [terminal]
 black          = #4f3829

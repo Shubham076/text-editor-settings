@@ -1,27 +1,29 @@
 name = Asuna Light
 kind = light
 
-bg             = #fcf9f9
-fg             = #4d4d4a
-panel_fg       = #4d4d4a
-accent         = #5d5e9d
-panel          = #eceae9
-hover          = #d2d1cf
-active         = #c4c3d4
-code_bg        = #e4e2e1
-border         = #bbb9b8
-popup          = #f3f0f0
-selection      = #d0e3f1
-line_highlight = #e6ecec
-muted          = #6a6a68
-line_number    = #70706d
-cursor         = #a61d0d
-error          = #a65454
-warning        = #c38e2e
-success        = #469846
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #fcf9f9
+fg              = #4d4d4a
+panel_fg        = #4d4d4a
+accent          = #5d5e9d
+panel           = #f6f4f3
+hover           = #e7e5e4
+active          = #d5d3d1
+code_bg         = #eeeceb
+border          = #d2d0cf
+popup           = #f3f0f0
+selection       = #d0e3f1
+line_highlight  = #e6ecec
+muted           = #6f6e6d
+line_number     = #70706d
+cursor          = #a61d0d
+error           = #a65454
+warning         = #c38e2e
+success         = #469846
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+highlight       = #e4e4ff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #5e5e5a
@@ -36,10 +38,12 @@ operator    = #b26158
 punctuation = #5e5e5a
 preproc     = #5d5e9d
 builtin     = #5d5e9d
+variable    = #6c6c63
 attribute   = #b26158
 tag         = #5d5e9d
 heading     = #b26158
 escape      = #8a6e36
+link        = #377c7c
 
 [terminal]
 black          = #555555

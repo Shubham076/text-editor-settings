@@ -1,27 +1,29 @@
 name = Tokyo Night Light
 kind = light
 
-bg             = #e6e7ed
-fg             = #444449
-panel_fg       = #444449
-accent         = #96684e
-panel          = #dadbe1
-hover          = #c7c8ce
-active         = #c7bbb8
-code_bg        = #d4d5db
-border         = #aaaab0
-popup          = #dfe0e6
-selection      = #d1d2d7
-line_highlight = #d7d8dd
-muted          = #5f6064
-line_number    = #757575
-cursor         = #343b59
-error          = #c42740
-warning        = #9a926d
-success        = #038830
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg              = #e6e7ed
+fg              = #343b59
+panel_fg        = #343b59
+accent          = #96684e
+panel           = #e2e3e9
+hover           = #d7d8de
+active          = #c9cad0
+code_bg         = #dcdde3
+border          = #bfc0c6
+popup           = #dfe0e6
+selection       = #d1d2d7
+line_highlight  = #d7d8dd
+muted           = #5e647b
+line_number     = #757575
+cursor          = #343b59
+error           = #c42740
+warning         = #9a926d
+success         = #038830
+git_added       = #838a52
+git_modified    = #988765
+git_deleted     = #9a6b6b
+match           = #ccccff
+highlight_write = #ffe4ff
 
 [syntax]
 text        = #717279
@@ -36,10 +38,12 @@ operator    = #717279
 punctuation = #717279
 preproc     = #58747a
 builtin     = #96684e
+variable    = #717279
 attribute   = #717279
 tag         = #b05467
 heading     = #6e6380
 escape      = #6b7a5a
+link        = #58747a
 
 [terminal]
 black          = #45464f

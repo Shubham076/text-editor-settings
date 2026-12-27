@@ -1,27 +1,32 @@
 name = Vitesse Light
 kind = light
 
-bg             = #f1f0e9
-fg             = #474747
-panel_fg       = #474747
-accent         = #5a6aa6
-panel          = #e2e2db
-hover          = #cbcbc5
-active         = #bcc0cc
-code_bg        = #dbdbd4
-border         = #b0b2b5
-popup          = #e9e8e1
-selection      = #d3d3d3
-line_highlight = #e7e5db
-muted          = #646363
-line_number    = #868484
-cursor         = #606060
-error          = #d73a49
-warning        = #b28c00
-success        = #067d17
-git_added      = #838a52
-git_modified   = #988765
-git_deleted    = #9a6b6b
+bg                 = #f1f0e9
+fg                 = #606060
+panel_fg           = #606060
+accent             = #5a6aa6
+panel              = #ecebe4
+hover              = #deddd7
+active             = #cdccc7
+code_bg            = #e4e3dd
+border             = #c2c4c8
+popup              = #e9e8e1
+selection          = #d3d3d3
+line_highlight     = #e7e5db
+muted              = #6f6f6d
+line_number        = #868484
+cursor             = #606060
+error              = #d73a49
+warning            = #b28c00
+success            = #067d17
+git_added          = #838a52
+git_modified       = #988765
+git_deleted        = #9a6b6b
+guide              = #e1e4e8
+line_number_active = #4e4f47
+match              = #e6cc77
+inlay              = #999999
+inlay_bg           = #ededed
 
 [syntax]
 text        = #606060
@@ -36,10 +41,12 @@ operator    = #ab5959
 punctuation = #606060
 preproc     = #bd8f8f
 builtin     = #5a6aa6
+variable    = #606060
 attribute   = #b07d48
 tag         = #1c6b48
 heading     = #b56959
 escape      = #b07d48
+link        = #1e754f
 
 [terminal]
 black          = #606060
