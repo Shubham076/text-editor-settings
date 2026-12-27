@@ -25,6 +25,7 @@ git_deleted     = #9a6b6b
 guide           = #dbdedb
 highlight       = #e4e4ff
 highlight_write = #ffe4ff
+bracket_match   = #e4d0ca
 
 [syntax]
 text        = #686869

@@ -25,6 +25,7 @@ git_deleted    = #9a6b6b
 guide          = #eee8d5
 inlay          = #93a1a1
 inlay_bg       = #eee8d5
+bracket_match  = #99ccbb
 
 [syntax]
 text        = #6d7c81

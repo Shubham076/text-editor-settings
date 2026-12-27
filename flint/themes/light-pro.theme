@@ -26,6 +26,7 @@ guide          = #bed0d0
 match          = #f6e0a4
 inlay          = #acacac
 inlay_bg       = #e5e5e5
+bracket_match  = #ecd6d4
 
 [syntax]
 text        = #868080

@@ -24,6 +24,7 @@ git_modified    = #988765
 git_deleted     = #9a6b6b
 match           = #ccccff
 highlight_write = #ffe4ff
+bracket_match   = #d0c3c0
 
 [syntax]
 text        = #717279

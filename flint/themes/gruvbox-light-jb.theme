@@ -28,6 +28,7 @@ highlight          = #d3d5b8
 highlight_write    = #d7d9ae
 inlay              = #836350
 inlay_bg           = #d5c4a1
+bracket_match      = #d5c4a1
 
 [syntax]
 text        = #836350

@@ -388,6 +388,10 @@ def build_theme(scheme, name, kind, ui_colors):
         **{k: v for k, v in ((k, s.first(*keys)) for k, keys in OPTIONAL_UI.items())
            if v and (k != "match" or contrast(v, bg) >= 1.2)},
     }
+    # the ground under the matched bracket pair: the scheme's own where it has one that shows
+    # on the editor, else the editor's ground tinted with the accent
+    brace = s.first("MATCHED_BRACE_ATTRIBUTES.BACKGROUND")
+    ui["bracket_match"] = brace if brace and contrast(brace, bg) >= 1.15 else mix(bg, ui["accent"], 0.28)
 
     dim = lambda c: mix(c, bg, 0.15)
     terminal = {

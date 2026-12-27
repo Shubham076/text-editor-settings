@@ -27,6 +27,7 @@ line_number_active = #606060
 match              = #d7e1b5
 highlight          = #dadaf3
 highlight_write    = #dadaf3
+bracket_match      = #c8d5e1
 
 [syntax]
 text        = #858585

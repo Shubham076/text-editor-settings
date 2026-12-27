@@ -27,6 +27,7 @@ line_number_active = #114156
 highlight          = #f7dec9
 highlight_write    = #f7e8c9
 inlay              = #545454
+bracket_match      = #87bda7
 
 [syntax]
 text        = #747e88

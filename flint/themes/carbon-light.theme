@@ -26,6 +26,7 @@ guide           = #e1dbc8
 highlight       = #ffc0be
 highlight_write = #cae2dc
 inlay           = #beb7a2
+bracket_match   = #ffdbbe
 
 [syntax]
 text        = #6d7783

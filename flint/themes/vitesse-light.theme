@@ -27,6 +27,7 @@ line_number_active = #4e4f47
 match              = #e6cc77
 inlay              = #999999
 inlay_bg           = #ededed
+bracket_match      = #c7cad6
 
 [syntax]
 text        = #606060

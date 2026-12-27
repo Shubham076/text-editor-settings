@@ -3,28 +3,29 @@
 
 [ui]
 follow_system = false
-theme = winter-is-coming-light
+theme = rose-pine-jb
 dark_theme = kanagawa
 light_theme = rhun-light
 scale = 1.1
 font_size = 14
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
-file_icons = shubham076/flow-icons/deep-light
+file_icons = shubham076/material-icons/material-light
 sidebar = true
-sidebar_width = 267
-agents_panel = false
-agents_width = 430
+sidebar_width = 329
+agents_panel = true
+agents_width = 254
+agents_view = false
 panel_full_width = true
 tooltips = true
-breadcrumbs = true
 tab_cards = true
+breadcrumbs = true
 auto_hide_scrollbars = true
 decorations = server
 scroll_sensitivity = 1.0
 fast_scroll_sensitivity = 4.0
 
 [editor]
-font_size = 17
+font_size = 15
 font = /Users/shubham.dogra/Library/Fonts/UbuntuSansMono-Medium.ttf
 line_height = 1.8
 tab_width = 4
@@ -33,6 +34,7 @@ line_numbers = true
 highlight_line = true
 animate_disk_changes = true
 match_brackets = true
+bracket_style = filled
 indent_guides = true
 word_wrap = false
 whitespace = false
@@ -74,10 +76,18 @@ exclude = .git node_modules target build .cache __pycache__ .venv .idea .DS_Stor
 [agents]
 idle_stop_minutes = 10
 acp.claude = npx -y @agentclientprotocol/claude-agent-acp
+acp.devin = devin acp
 mcp.deepwiki = https://mcp.deepwiki.com/mcp
 font_size = 15
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
 line_height = 1.4
+auto_ask = rm ,rm	,git push,git reset --hard,git clean,curl ,wget ,ssh ,scp ,sudo ,npm publish
+notify_end = true
+notify_waiting = true
+notify_background_only = true
+notify_badge = true
+notify_sound = false
+notify_bounce = false
 ctrl_enter_sends = false
 scroll_on_send = true
 timestamps = false
@@ -99,12 +109,12 @@ font_size = 15
 font = 
 line_height = 1.65
 scrollback = 10000
-height = 556
+height = 415
 
 [git]
 enabled = true
 diff_files = one
-diff_layout = unified
+diff_layout = split
 merge_view = panes
 commit_ai = ollama
 commit_model = qwen2.5-coder:1.5b
