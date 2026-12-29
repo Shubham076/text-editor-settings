@@ -88,7 +88,9 @@ STOCK = {
 
 # WCAG contrast the dim text (muted) and the dividers are pushed to, on the panel.
 MUTED_CONTRAST = 4.5
-BORDER_CONTRAST = 1.4
+# (2.2: at 1.4 the outline of a plain button, Pull or Cancel, was hard to see on a light panel,
+# and 1.6 and 1.9 were still faint)
+BORDER_CONTRAST = 2.2
 # ANSI hues on a light terminal: JetBrains console colors are often pale pastels that hold
 # up as a solid glyph (a check mark) but wash out in thin letters next to them.
 ANSI_CONTRAST = 4.5
@@ -308,17 +310,31 @@ def build_theme(scheme, name, kind, ui_colors):
     palette = s.palette()
     themed = lambda c: c not in STOCK and chromatic(c)
 
-    # ANSI hues: the scheme's console colors unless stock, else the closest
-    # hue the scheme itself uses, else a muted default.
+    # ANSI hues: the scheme's console colors unless stock, else the closest hue the scheme
+    # itself uses, else a muted default. One that is far more vivid than the code beside it
+    # (saturation 0.8 and up: JetBrains' own console reds and greens, kept by many schemes
+    # whatever their palette) gives way to the color of that hue code is written in
+    # ([syntax]), where there is a calmer one: a terminal, a notebook's traceback or a
+    # test's result then reads as the theme's.
     hue_default = {"red": "#d20f39", "yellow": "#df8e1d", "green": "#40a02b",
                    "cyan": "#179299", "blue": "#1e66f5", "magenta": "#8839ef"}
     ansi = {k: s.first(*TERMINAL[k], accept=themed) or nearest_hue(palette, h) or hue_default[k]
             for k, h in HUES.items()}
+    vivid = dict(ansi)      # what errors and warnings fall back to: those are meant to stand out
+    code = {}
+    for c in syntax.values():
+        code[c] = code.get(c, 0) + 1
+    calm = set()
+    for k in ("red", "green", "cyan", "blue"):      # (a dark yellow is saturated by nature)
+        own = nearest_hue(code, HUES[k], 35)
+        if own and own not in ansi.values() and hsv(ansi[k])[1] >= 0.8 and hsv(own)[1] < hsv(ansi[k])[1]:
+            ansi[k] = own
+            calm.add(k)
 
     near = lambda target: lambda c: themed(c) and nearest_hue({c: 1}, target) is not None
     error = s.first("ERRORS_ATTRIBUTES.EFFECT_COLOR", "WRONG_REFERENCES_ATTRIBUTES.FOREGROUND",
-                    accept=near(HUES["red"])) or ansi["red"]
-    warning = s.first("WARNING_ATTRIBUTES.EFFECT_COLOR", accept=near(HUES["yellow"])) or ansi["yellow"]
+                    accept=near(HUES["red"])) or vivid["red"]
+    warning = s.first("WARNING_ATTRIBUTES.EFFECT_COLOR", accept=near(HUES["yellow"])) or vivid["yellow"]
     success = ansi["green"]
 
     line_highlight = s.first("CARET_ROW_COLOR") or mix(bg, fg, 0.05)
@@ -344,8 +360,10 @@ def build_theme(scheme, name, kind, ui_colors):
         # as panel + 17% accent. On a light theme both are neutral shades of the panel,
         # hover a light one and active a clear step past it: an accent tint under the
         # selected row is one more hue in the sidebar. Dark themes keep the tint.
-        "hover": mix(panel, fg, 0.10 if kind == "light" else 0.16),
-        "active": mix(panel, fg, 0.22) if kind == "light" else mix(panel, accent, 0.32),
+        # (hover and active are also the pointed-at and selected rows of a list in a popup,
+        # so on a light theme they step with the popup's ground, below, to stay apart from it)
+        "hover": mix(panel, fg, 0.13 if kind == "light" else 0.16),
+        "active": mix(panel, fg, 0.26) if kind == "light" else mix(panel, accent, 0.32),
         # Markdown previews: the ground under code spans, code blocks and a table's
         # heading. Much lighter than hover, but still a step off the panel, since a
         # preview can sit on the editor's bg or on a panel.
@@ -366,7 +384,9 @@ def build_theme(scheme, name, kind, ui_colors):
         # hover card, menus and notifications: rhun's default goes lighter than bg on
         # light themes (white on a white theme), so set it like panel, a step from the
         # editor toward the text, darker on light themes and lighter on dark ones
-        "popup": mix(bg, fg, 15 / 256 if kind == "light" else 41 / 256),
+        # (on a light theme a tenth of the way: at 6% a hover card over code was hard to
+        # tell from the page; no further, or it meets hover, a list's pointed-at row)
+        "popup": mix(bg, fg, 0.10 if kind == "light" else 41 / 256),
         "selection": s.first("SELECTION_BACKGROUND") or mix(bg, fg, 0.18),
         "line_highlight": line_highlight,
         # rhun derives muted (inactive tabs, sidebar headers) as fg 43% toward bg,
@@ -402,7 +422,8 @@ def build_theme(scheme, name, kind, ui_colors):
         "bright_black": s.first(*TERMINAL["bright_black"]) or syntax["comment"],
     }
     for k in ("red", "green", "yellow", "blue", "magenta", "cyan"):
-        terminal["bright_" + k] = s.first(*TERMINAL["bright_" + k][:1], accept=themed) or ansi[k]
+        terminal["bright_" + k] = ansi[k] if k in calm else (
+            s.first(*TERMINAL["bright_" + k][:1], accept=themed) or ansi[k])
     if kind == "light":
         for k in ("red", "green", "yellow", "blue", "magenta", "cyan"):
             for key in (k, "bright_" + k):
