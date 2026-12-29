@@ -166,7 +166,6 @@ alt+[ = expand_to_brackets when editorFocus
 cmd+t = select_theme
 cmd+k cmd+t = select_theme
 cmd+\ = toggle_sidebar
-ctrl+\ = toggle_agents
 alt+t = toggle_agents
 cmd+shift+k = agents_insert_mention
 alt+d = debug_show
