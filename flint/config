@@ -3,7 +3,7 @@
 
 [ui]
 follow_system = false
-theme = rose-pine-jb
+theme = vitesse-light
 dark_theme = kanagawa
 light_theme = rhun-light
 scale = 1.1
@@ -13,7 +13,7 @@ file_icons = shubham076/vscode-icons/vscode-icons-light
 sidebar = true
 sidebar_width = 334
 agents_panel = false
-agents_width = 313
+agents_width = 373
 agents_view = false
 panel_full_width = false
 tooltips = true
@@ -25,9 +25,10 @@ scroll_sensitivity = 1.0
 fast_scroll_sensitivity = 4.0
 
 [editor]
-font_size = 15
+font_size = 17
 font = /Users/shubham.dogra/Library/Fonts/UbuntuSansMono-Medium.ttf
 line_height = 1.8
+hover_line_height = 1.35
 tab_width = 4
 insert_spaces = true
 line_numbers = true
@@ -43,11 +44,15 @@ smooth_caret = true
 auto_pairs = true
 multi_cursor_paste = spread
 multi_cursor_modifier = alt
+keymap = flint
 preview_layout = full
 mermaid_renderer = mmdc
 scroll_past_end = true
 vim_mode = false
 complete_replace = false
+autocomplete = true
+complete_triggers = .
+complete_language_triggers = 
 complete_commit_characters = true
 lightbulb = true
 format_on_type = false
@@ -73,6 +78,13 @@ restore_session = true
 restore_project = true
 exclude = .git node_modules target build .cache __pycache__ .venv .idea .DS_Store
 
+[ai]
+enabled = true
+default_agent = claude
+inline_suggestions = false
+suggest = pause
+suggest_delay = 400
+
 [agents]
 idle_stop_minutes = 10
 acp.claude = npx -y @agentclientprotocol/claude-agent-acp
@@ -82,6 +94,10 @@ font_size = 15
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
 line_height = 1.4
 auto_ask = rm ,rm	,git push,git reset --hard,git clean,curl ,wget ,ssh ,scp ,sudo ,npm publish
+terminal_command = 
+local_url = 
+local_model = 
+local_key = 
 notify_end = true
 notify_waiting = true
 notify_background_only = true
@@ -116,8 +132,7 @@ enabled = true
 diff_files = one
 diff_layout = unified
 merge_view = panes
-commit_ai = ollama
-commit_model = qwen2.5-coder:1.5b
+commit_ai = agent
 
 [extensions]
 secrets = system
