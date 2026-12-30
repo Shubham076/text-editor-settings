@@ -27,15 +27,10 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_SRC = Path.home() / "IdeaProjects/Dark-Themes/src/main/resources/themes"
 DEFAULT_OUT = HERE / "themes"
 
-# rhun's built-in theme ids (runtime/themes/*.theme). User themes are keyed by
-# file stem, so a converted theme with one of these ids gets a "-jb" suffix.
-RHUN_BUILTINS = set("""
-    ayu-light catppuccin-latte catppuccin-mocha dracula elflord-dark elflord-light ethereal
-    everforest flexoki-light github-dark github-light gruvbox-dark gruvbox-light hackerman
-    kanagawa last-horizon lumon lupine matte-black miasma min-dark min-light monokai nord
-    one-dark one-light osaka-jade retro-82 rhun-dark rhun-light ristretto rose-pine-dawn
-    rose-pine solarized-dark solarized-light solitude tokyo-night turbo-pascal vantablack white
-""".split())
+# flint's built-in theme ids that are not made here (runtime/themes/*.theme). Themes are keyed
+# by file stem, so a converted theme with one of these ids gets a "-jb" suffix. (The other
+# built-in themes are this converter's own output since 2026-12-30.)
+RHUN_BUILTINS = {"flint-dark", "flint-light"}
 
 # Changes in the gutter, tabs, explorer and diffs: one muted set per kind for every
 # theme, not the scheme's success / warning / error that rhun would fall back to.

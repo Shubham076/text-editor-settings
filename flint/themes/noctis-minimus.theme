@@ -1,0 +1,67 @@
+name = Noctis Minimus
+kind = dark
+
+bg              = #1b2932
+fg              = #c5cdd3
+panel_fg        = #c5cdd3
+accent          = #72c09f
+panel           = #26333c
+hover           = #3e4951
+active          = #3e605c
+code_bg         = #313d45
+border          = #434d55
+popup           = #354148
+selection       = #2a3f4c
+line_highlight  = #263e4d
+muted           = #929ca3
+line_number     = #c5cdd3
+cursor          = #c5cdd3
+accent_fg       = #26333c
+error           = #ff6667
+warning         = #fabd2f
+success         = #b8bb26
+git_added       = #d8eba1
+git_modified    = #e3c780
+git_deleted     = #e59190
+match           = #5f5f00
+highlight       = #3c3c57
+highlight_write = #472c47
+bracket_match   = #3a6da0
+
+[syntax]
+text        = #bdbdbd
+keyword     = #cd8b72
+type        = #d3b692
+function    = #72c09f
+string      = #72c09f
+number      = #d3b692
+comment     = #5e7887
+constant    = #d3b692
+operator    = #d3b692
+punctuation = #c5cdd3
+preproc     = #d3b692
+builtin     = #72c09f
+variable    = #bdbdbd
+attribute   = #d3b692
+tag         = #5e7887
+heading     = #cd8b72
+escape      = #72c09f
+link        = #c7c7ff
+
+[terminal]
+black          = #3b3b3b
+red            = #f78d8c
+green          = #b8bb26
+yellow         = #fabd2f
+blue           = #5e7887
+magenta        = #d3859a
+cyan           = #8ec07b
+white          = #ebdbb2
+bright_black   = #6b6b6b
+bright_red     = #f28e82
+bright_green   = #b2b437
+bright_yellow  = #f1bf4a
+bright_blue    = #5e7887
+bright_magenta = #cd98a6
+bright_cyan    = #8ec07b
+bright_white   = #ebdbb2

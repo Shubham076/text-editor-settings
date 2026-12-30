@@ -1,0 +1,67 @@
+name = Embark
+kind = dark
+
+bg              = #2d2b40
+fg              = #cbe3e7
+panel_fg        = #cbe3e7
+accent          = #ffa2a5
+panel           = #38384c
+hover           = #505365
+active          = #785a68
+code_bg         = #424457
+border          = #515465
+popup           = #46485b
+selection       = #585273
+line_highlight  = #3e3859
+muted           = #9cacb5
+line_number     = #cbe3e7
+cursor          = #a1efd3
+accent_fg       = #38384c
+error           = #ff6667
+warning         = #fabd2f
+success         = #b8bb26
+git_added       = #d8eba1
+git_modified    = #e3c780
+git_deleted     = #e59190
+guide           = #2d2b40
+match           = #5f5f00
+highlight_write = #472c47
+bracket_match   = #3a6da0
+
+[syntax]
+text        = #cbe3e7
+keyword     = #7fe9c3
+type        = #ffe6b3
+function    = #ffa2a5
+string      = #ffe6b3
+number      = #f2b482
+comment     = #8a889d
+constant    = #cbe3e7
+operator    = #f2b482
+punctuation = #cbe3e7
+preproc     = #ffe6b3
+builtin     = #ffa2a5
+variable    = #cbe3e7
+attribute   = #f2b482
+tag         = #abf8f7
+heading     = #7fe9c3
+escape      = #abf8f7
+link        = #c7c7ff
+
+[terminal]
+black          = #3b3b3b
+red            = #f78d8c
+green          = #b8bb26
+yellow         = #fabd2f
+blue           = #78a8ff
+magenta        = #d3859a
+cyan           = #8ec07b
+white          = #ebdbb2
+bright_black   = #6b6b6b
+bright_red     = #f28e82
+bright_green   = #b2b437
+bright_yellow  = #f1bf4a
+bright_blue    = #78a8ff
+bright_magenta = #cd98a6
+bright_cyan    = #8ec07b
+bright_white   = #ebdbb2
