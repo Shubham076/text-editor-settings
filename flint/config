@@ -4,8 +4,8 @@
 [ui]
 follow_system = false
 theme = vitesse-light
-dark_theme = kanagawa
-light_theme = rhun-light
+dark_theme = calm
+light_theme = vitesse-light
 scale = 1.1
 font_size = 14
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
