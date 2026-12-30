@@ -1,0 +1,67 @@
+name = Forest Fly
+kind = dark
+
+bg              = #2c292c
+fg              = #b09f9c
+panel_fg        = #b09f9c
+accent          = #a7c1b5
+panel           = #373335
+hover           = #4d4749
+active          = #5b605e
+code_bg         = #413c3e
+border          = #524c4d
+popup           = #443f41
+selection       = #413e4e
+line_highlight  = #343033
+muted           = #9b918f
+line_number     = #bbbbbb
+cursor          = #c3b2af
+accent_fg       = #373335
+error           = #ff6667
+warning         = #fbbea3
+success         = #b8bb26
+git_added       = #d8eba1
+git_modified    = #e3c780
+git_deleted     = #e59190
+match           = #5f5f00
+highlight       = #3c3c57
+highlight_write = #472c47
+bracket_match   = #3a6da0
+
+[syntax]
+text        = #c3b2af
+keyword     = #dda193
+type        = #a7c1b5
+function    = #a7c1b5
+string      = #d5ca95
+number      = #d2a69b
+comment     = #7c6966
+constant    = #dda193
+operator    = #c3b2af
+punctuation = #c3b2af
+preproc     = #a7c1b5
+builtin     = #a7c1b5
+variable    = #c3b2af
+attribute   = #a7c1b5
+tag         = #dda193
+heading     = #dda193
+escape      = #d5ca95
+link        = #c7c7ff
+
+[terminal]
+black          = #3b3b3b
+red            = #f78d8c
+green          = #b8bb26
+yellow         = #fabd2f
+blue           = #1e66f5
+magenta        = #d3859a
+cyan           = #8ec07b
+white          = #ebdbb2
+bright_black   = #6b6b6b
+bright_red     = #f28e82
+bright_green   = #b2b437
+bright_yellow  = #f1bf4a
+bright_blue    = #1e66f5
+bright_magenta = #cd98a6
+bright_cyan    = #8ec07b
+bright_white   = #ebdbb2

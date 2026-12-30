@@ -1,0 +1,67 @@
+name = Atomic
+kind = dark
+
+bg              = #2b2a29
+fg              = #ecd8b1
+panel_fg        = #ecd8b1
+accent          = #97beab
+panel           = #373531
+hover           = #504c43
+active          = #566158
+code_bg         = #423f39
+border          = #514d45
+popup           = #46423c
+selection       = #413e4e
+line_highlight  = #33322f
+muted           = #b2a488
+line_number     = #bbbbbb
+cursor          = #d3c2a1
+accent_fg       = #373531
+error           = #ff6667
+warning         = #ecd8b1
+success         = #b8bb26
+git_added       = #d8eba1
+git_modified    = #e3c780
+git_deleted     = #e59190
+match           = #5f5f00
+highlight       = #3c3c57
+highlight_write = #472c47
+bracket_match   = #3a6da0
+
+[syntax]
+text        = #d3c2a1
+keyword     = #ee987e
+type        = #97beab
+function    = #97beab
+string      = #e7ce8d
+number      = #ee987e
+comment     = #a89984
+constant    = #d3c2a1
+operator    = #d3c2a1
+punctuation = #d3c2a1
+preproc     = #ee987e
+builtin     = #97beab
+variable    = #d3c2a1
+attribute   = #96cabb
+tag         = #f78c6c
+heading     = #ee987e
+escape      = #e7ce8d
+link        = #99b6b6
+
+[terminal]
+black          = #3b3b3b
+red            = #f78d8c
+green          = #b8bb26
+yellow         = #fabd2f
+blue           = #71d7d7
+magenta        = #d3859a
+cyan           = #8ec07b
+white          = #ebdbb2
+bright_black   = #6b6b6b
+bright_red     = #f28e82
+bright_green   = #b2b437
+bright_yellow  = #f1bf4a
+bright_blue    = #71d7d7
+bright_magenta = #cd98a6
+bright_cyan    = #8ec07b
+bright_white   = #ebdbb2

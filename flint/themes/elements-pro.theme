@@ -1,0 +1,67 @@
+name = Elements Pro
+kind = dark
+
+bg              = #21282e
+fg              = #d6deeb
+panel_fg        = #d6deeb
+accent          = #f3ce8b
+panel           = #2e3538
+hover           = #4a504e
+active          = #6d6653
+code_bg         = #3a4142
+border          = #4a514f
+popup           = #3f4545
+selection       = #314a5e
+line_highlight  = #2f3239
+muted           = #a0a7b2
+line_number     = #d6deeb
+cursor          = #80a4c2
+accent_fg       = #2e3538
+error           = #ff6667
+warning         = #fabd2f
+success         = #b8bb26
+git_added       = #d8eba1
+git_modified    = #e3c780
+git_deleted     = #e59190
+match           = #5f5f00
+highlight       = #3c3c57
+highlight_write = #472c47
+bracket_match   = #3a6da0
+
+[syntax]
+text        = #dadfc0
+keyword     = #ee9277
+type        = #96d0af
+function    = #f3ce8b
+string      = #f3ce8b
+number      = #ee9277
+comment     = #637777
+constant    = #96d0af
+operator    = #7fdbca
+punctuation = #dadfc0
+preproc     = #96d0af
+builtin     = #f3ce8b
+variable    = #dadfc0
+attribute   = #96d0af
+tag         = #7fdbca
+heading     = #ee9277
+escape      = #f3ce8b
+link        = #f3ce8b
+
+[terminal]
+black          = #3b3b3b
+red            = #f78d8c
+green          = #b8bb26
+yellow         = #fabd2f
+blue           = #5ca7e4
+magenta        = #d3859a
+cyan           = #8ec07b
+white          = #ebdbb2
+bright_black   = #6b6b6b
+bright_red     = #f28e82
+bright_green   = #b2b437
+bright_yellow  = #f1bf4a
+bright_blue    = #5ca7e4
+bright_magenta = #cd98a6
+bright_cyan    = #8ec07b
+bright_white   = #ebdbb2

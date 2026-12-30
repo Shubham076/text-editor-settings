@@ -1,0 +1,67 @@
+name = Zenburn
+kind = dark
+
+bg             = #3f3f3f
+fg             = #dedede
+panel_fg       = #dedede
+accent         = #bfebbf
+panel          = #4a4a49
+hover          = #61615e
+active         = #6f7e6f
+code_bg        = #545452
+border         = #646462
+popup          = #585856
+selection      = #4f4f4f
+line_highlight = #4f4f4f
+muted          = #b9b9b9
+line_number    = #656555
+cursor         = #dcdccc
+accent_fg      = #4a4a49
+error          = #e81a1a
+warning        = #f0dfaf
+success        = #5f7f5f
+git_added      = #d8eba1
+git_modified   = #e3c780
+git_deleted    = #e59190
+match          = #425f44
+inlay          = #aaa9a9
+inlay_bg       = #505050
+bracket_match  = #3b514d
+
+[syntax]
+text        = #dcdccc
+keyword     = #f5de9e
+type        = #fed6af
+function    = #bfebbf
+string      = #f5de9e
+number      = #94bff3
+comment     = #95af95
+constant    = #d6d6ae
+operator    = #dcdccc
+punctuation = #dcdccc
+preproc     = #fed6af
+builtin     = #bfebbf
+variable    = #dcdccc
+attribute   = #dfaf8f
+tag         = #f5de9e
+heading     = #f5de9e
+escape      = #f5de9e
+link        = #93e0e3
+
+[terminal]
+black          = #4f4f4d
+red            = #cc9393
+green          = #5f7f5f
+yellow         = #d0bf8f
+blue           = #94bff3
+magenta        = #dc8cc3
+cyan           = #93e0e3
+white          = #999999
+bright_black   = #95af95
+bright_red     = #dca3a3
+bright_green   = #5f7f5f
+bright_yellow  = #f0dfaf
+bright_blue    = #8cd0d3
+bright_magenta = #dc8cc3
+bright_cyan    = #93e0e3
+bright_white   = #dcdccc
