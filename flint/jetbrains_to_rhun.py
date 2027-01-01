@@ -36,8 +36,26 @@ RHUN_BUILTINS = {"flint-dark", "flint-light"}
 # theme, not the scheme's success / warning / error that rhun would fall back to.
 GIT_COLORS = {
     "light": {"git_added": "#838a52", "git_modified": "#988765", "git_deleted": "#9a6b6b"},
-    "dark": {"git_added": "#d8eba1", "git_modified": "#e3c780", "git_deleted": "#e59190"},
+    "dark": {"git_added": "#a9cf90", "git_modified": "#dcbc7c", "git_deleted": "#e69a98"},
 }
+# On a dark theme the three are set to the theme: never brighter than its own text (a pale
+# status color glowed among the file names of a theme with soft text), never under this
+# contrast on the editor's ground.
+GIT_CONTRAST = 4.5
+# The selected row of a list on a dark theme: the theme's text has to read on it. The accent
+# tint is thinned until the text has this contrast on the row (a pale accent at full tint
+# gave a bright row with washed-out text on it: Blue Dolphin's was at 2.2).
+ACTIVE_TEXT_CONTRAST = 3.2
+# nor is the row itself more than this much lighter (CIE L*) than the ground around it: a
+# pale accent on a saturated ground made a row that glared whatever the text on it
+ACTIVE_LIFT = 18.0
+# and the pointed-at row, a grey step toward the text, by the same rule a little stricter,
+# and at least this much (L*) under the selected row, so it stays the quieter of the two
+HOVER_TEXT_CONTRAST = 3.6
+HOVER_UNDER_ACTIVE = 4.0
+# a light theme's status colors, as text on the page (the set above sat near 3.3 on a
+# soft page, faint for a file name)
+LIGHT_GIT_CONTRAST = 4.0
 
 
 # ---------------------------------------------------------------- color utils
@@ -86,6 +104,17 @@ MUTED_CONTRAST = 4.5
 # (2.2: at 1.4 the outline of a plain button, Pull or Cancel, was hard to see on a light panel,
 # and 1.6 and 1.9 were still faint)
 BORDER_CONTRAST = 2.2
+# the same on a dark theme, where a lighter line on a dark ground reads at a lower ratio
+DARK_BORDER_CONTRAST = 2.0
+# A light theme's ground at its brightest: CIE lightness past LIGHT_BG_KNEE is squeezed to a
+# fifth, so pure white lands at 96 (#f3f3f3) and an off-white a little under it. A white
+# page glares behind code; the tint of the ground is kept.
+LIGHT_BG_KNEE = 95.0
+LIGHT_BG_SQUEEZE = 0.2
+# Plain text on a light theme, in the editor and the interface alike (they are one color):
+# several schemes write it in a grey at 3.4 to 4.2 on the page, faint for code and fainter
+# still for file names in the sidebar. Its lightness is lowered to this, hue kept.
+LIGHT_TEXT_CONTRAST = 4.5
 # ANSI hues on a light terminal: JetBrains console colors are often pale pastels that hold
 # up as a solid glyph (a check mark) but wash out in thin letters next to them.
 ANSI_CONTRAST = 4.5
@@ -121,6 +150,27 @@ def contrast(a, b):
         return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
     hi, lo = sorted((rel(a), rel(b)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
+
+
+def lightness(hex_color):
+    """CIE L* (0 black, 100 white)."""
+    ch = [x / 255 for x in to_rgb(hex_color)]
+    ch = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in ch]
+    y = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    return 116 * y ** (1 / 3) - 16 if y > 0.008856 else 903.3 * y
+
+
+def soften_amount(bg):
+    """How far toward black (0..1) a light ground goes to come under the brightness cap.
+    Scaling toward black keeps the hue and the saturation."""
+    top = lightness(bg)
+    if top <= LIGHT_BG_KNEE:
+        return 0.0
+    target = LIGHT_BG_KNEE + (top - LIGHT_BG_KNEE) * LIGHT_BG_SQUEEZE
+    t = 0.0
+    while lightness(mix(bg, "#000000", t)) > target and t < 0.2:
+        t += 0.002
+    return t
 
 
 def ensure_contrast(color, against, ratio):
@@ -163,6 +213,7 @@ class Scheme:
     def __init__(self, path):
         root = ET.parse(path).getroot()
         self.name = root.get("name", path.stem)
+        self.shade = 0.0    # share of black mixed into every color first() hands out
         self.colors = {}
         for opt in root.findall("./colors/option"):
             c = norm_hex(opt.get("value"))
@@ -217,7 +268,7 @@ class Scheme:
                 if field in ("FOREGROUND", "BACKGROUND", "EFFECT_COLOR", "ERROR_STRIPE_COLOR"):
                     val = self.attr(name, field)
             if val and (accept is None or accept(val)):
-                return val
+                return mix(val, "#000000", self.shade) if self.shade else val
         return None
 
 
@@ -296,7 +347,22 @@ def build_theme(scheme, name, kind, ui_colors):
     if kind is None:
         kind = "light" if luminance(bg) > 0.5 else "dark"
 
+    # a near-white page is dimmed a little, and every other color of the scheme with it by
+    # the same share: the caret row and the selection stand off the page as they did, and
+    # the text keeps its contrast on it
+    if kind == "light":
+        s.shade = soften_amount(bg)
+    shaded = lambda c: mix(c, "#000000", s.shade) if c and s.shade else c
+    bg = shaded(bg)
+    fg = s.first("TEXT.FOREGROUND", "CONSOLE_NORMAL_OUTPUT.FOREGROUND") or shaded(fg)
+
+    plain = lambda c: darken_to_contrast(c, bg, LIGHT_TEXT_CONTRAST) if kind == "light" else c
+    fg = plain(fg)
     syntax = {"text": fg, **{k: s.first(*keys) or fg for k, keys in SYNTAX.items()}}
+    # the greys code is written in beside the text: names, brackets and operators
+    for k in ("variable", "punctuation", "operator"):
+        if not chromatic(syntax[k]):
+            syntax[k] = plain(syntax[k])
     # tags (and what language servers mark as XML, like ty's "<module 'sys'>" hover) read as
     # names of things: a colored tag of the scheme's, else its type color, else its keyword's
     syntax["tag"] = s.first(*SYNTAX["tag"], accept=lambda c: chromatic(c) and c != fg) \
@@ -336,15 +402,45 @@ def build_theme(scheme, name, kind, ui_colors):
     # buttons, toggles and links: the scheme's function color (not theme.json's button color,
     # which was tried and reads worse here)
     accent = syntax["function"] if syntax["function"] != fg else syntax["keyword"]
-    # sidebar, tabs, status bar and settings cards: a small step off the editor bg
-    # toward the text, so the window reads as one surface (darker on light themes,
-    # lighter on dark ones). A bigger step on a light theme turns the panels grey.
-    panel = mix(bg, fg, 0.035 if kind == "light" else 0.07)
-    # The interface is written in the theme's own foreground (theme.json "colors", what
-    # JetBrains draws its tree and tabs in), else the scheme's text color: a fg darkened
-    # for contrast is a color the theme never had, and the tree and tabs then look
-    # heavier than the editor between them.
-    ui_fg = named_color(ui_colors, "foreground") or fg
+    # sidebar, tabs, status bar and settings cards: on a light theme a small step off the
+    # editor bg toward the text, so the window reads as one surface (a bigger step turns the
+    # panels grey); on a dark theme the editor's own ground, the divider alone between them
+    # (a step lighter made the sidebar look lit beside the code, and a step darker was not
+    # wanted either).
+    panel = mix(bg, fg, 0.035) if kind == "light" else bg
+    # what rows and code blocks step up from: the panel on a light theme, and on a dark one
+    # a step above the editor, so a pointed-at row or a code block stands off the ground
+    lift = panel if kind == "light" else mix(bg, fg, 0.07)
+    # The interface is written in the scheme's text color, the one code is in: theme.json's
+    # own foreground (what JetBrains draws its tree and tabs in) is often another color
+    # altogether, near-black beside grey code on a light theme or a cool grey beside cream
+    # code on a dark one, and the sidebar then reads as a different theme from the editor.
+    # (Nor is it darkened for contrast: the tree and tabs would look heavier than the code.)
+    ui_fg = fg
+    # a dark theme's selected row: the lift tinted with the accent, less of it where the
+    # text would not read on the row
+    tint = 0.32
+    active = mix(lift, accent, tint)
+    while kind == "dark" and tint > 0.1 and (contrast(ui_fg, active) < ACTIVE_TEXT_CONTRAST
+                                            or lightness(active) - lightness(bg) > ACTIVE_LIFT):
+        tint -= 0.02
+        active = mix(lift, accent, tint)
+    step = 0.16
+    hover = mix(lift, fg, step)
+    while kind == "dark" and step > 0.04 and (contrast(ui_fg, hover) < HOVER_TEXT_CONTRAST
+                                            or lightness(hover) > lightness(active) - HOVER_UNDER_ACTIVE):
+        step -= 0.02
+        hover = mix(lift, fg, step)
+    git = dict(GIT_COLORS[kind])
+    if kind == "light":
+        git = {k: darken_to_contrast(c, bg, LIGHT_GIT_CONTRAST) for k, c in git.items()}
+    else:
+        for k, c in git.items():
+            t = 0.0
+            while contrast(c, bg) > contrast(ui_fg, bg) and t < 0.5:
+                t += 0.02
+                c = mix(git[k], bg, t)
+            git[k] = ensure_contrast(c, bg, GIT_CONTRAST)
     ui = {
         "bg": bg,
         "fg": ui_fg,
@@ -357,25 +453,24 @@ def build_theme(scheme, name, kind, ui_colors):
         # selected row is one more hue in the sidebar. Dark themes keep the tint.
         # (hover and active are also the pointed-at and selected rows of a list in a popup,
         # so on a light theme they step with the popup's ground, below, to stay apart from it)
-        "hover": mix(panel, fg, 0.13 if kind == "light" else 0.16),
-        "active": mix(panel, fg, 0.26) if kind == "light" else mix(panel, accent, 0.32),
+        "hover": mix(lift, fg, 0.13) if kind == "light" else hover,
+        "active": mix(lift, fg, 0.26) if kind == "light" else active,
         # Markdown previews: the ground under code spans, code blocks and a table's
         # heading. Much lighter than hover, but still a step off the panel, since a
         # preview can sit on the editor's bg or on a panel.
-        "code_bg": mix(panel, fg, 0.055 if kind == "light" else 0.07),
+        "code_bg": mix(lift, fg, 0.055 if kind == "light" else 0.07),
         # agents panel: no user_prompt_bg or agent_input_bg, so your message's bubble and
         # the message box take rhun's own grey step off the editor's ground.
         # rhun draws dividers, button outlines and the off toggle track with border;
         # JetBrains' indent-guide color is meant to be faint, so lift it off the panel
         # (editor indent guides use rhun's separate guide color and stay unchanged)
-        # On dark themes the indent guide is often a cool grey that clashes with warm
-        # palettes, so borders there are the panel tinted toward the theme's own text,
-        # checked against both bg and panel so outlines on the editor area, like the
-        # settings buttons, show as well as the dividers.
-        "border": ensure_contrast(s.first("INDENT_GUIDE", "TEARLINE_COLOR", "RIGHT_MARGIN_COLOR")
-                                  or mix(bg, fg, 0.15), panel, BORDER_CONTRAST)
-                  if kind == "light" else ensure_contrast(ensure_contrast(mix(panel, fg, 0.14), bg, 1.45),
-                                                          panel, 1.45),
+        # The indent guide is often a hue of its own (a cool grey on a warm dark palette,
+        # olive or teal on a neutral light one), so borders are the panel tinted toward the
+        # theme's own text, checked against both bg and panel so outlines on the editor
+        # area, like the settings buttons, show as well as the dividers.
+        "border": ensure_contrast(mix(panel, fg, 0.14), panel, BORDER_CONTRAST)
+                  if kind == "light" else ensure_contrast(ensure_contrast(mix(panel, fg, 0.14), bg, DARK_BORDER_CONTRAST),
+                                                          panel, DARK_BORDER_CONTRAST),
         # hover card, menus and notifications: rhun's default goes lighter than bg on
         # light themes (white on a white theme), so set it like panel, a step from the
         # editor toward the text, darker on light themes and lighter on dark ones
@@ -397,7 +492,7 @@ def build_theme(scheme, name, kind, ui_colors):
         "error": error,
         "warning": warning,
         "success": success,
-        **GIT_COLORS[kind],
+        **git,
         # (a search match has to show: a scheme that marks matches with an outline gives a
         # ground too close to the editor's, and rhun's own derived color is used instead)
         **{k: v for k, v in ((k, s.first(*keys)) for k, keys in OPTIONAL_UI.items())
