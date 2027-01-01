@@ -101,9 +101,10 @@ STOCK = {
 
 # WCAG contrast the dim text (muted) and the dividers are pushed to, on the panel.
 MUTED_CONTRAST = 4.5
-# (2.2: at 1.4 the outline of a plain button, Pull or Cancel, was hard to see on a light panel,
-# and 1.6 and 1.9 were still faint)
-BORDER_CONTRAST = 2.2
+# (1.75: at 2.2 the panels' dividers and the cards' outlines were too strong on a light theme.
+# That value was for a plain button's outline, Pull or Cancel, hard to see at 1.4 and faint at
+# 1.6: a dialog's buttons have an edge of their own now, flint's theme_button_rule)
+BORDER_CONTRAST = 1.75
 # the same on a dark theme, where a lighter line on a dark ground reads at a lower ratio
 DARK_BORDER_CONTRAST = 2.0
 # A light theme's ground at its brightest: CIE lightness past LIGHT_BG_KNEE is squeezed to a
