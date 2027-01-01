@@ -3,7 +3,7 @@
 
 [ui]
 follow_system = false
-theme = brackets-light
+theme = ayu-light
 dark_theme = calm
 light_theme = vitesse-light
 scale = 1.1
@@ -11,11 +11,11 @@ font_size = 14
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
 file_icons = shubham076/vscode-icons/vscode-icons-light
 sidebar = true
-sidebar_width = 334
+sidebar_width = 332
 agents_panel = false
-agents_width = 373
+agents_width = 333
 agents_view = false
-panel_full_width = false
+panel_full_width = true
 tooltips = true
 tab_cards = true
 breadcrumbs = true
