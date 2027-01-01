@@ -23,11 +23,18 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import light as light_icons  # noqa: E402
+
 NAME = 'Symbols'
 LICENSE = 'LICENSE'
 # (theme file, title, VS Code JSON, take the JSON's light overrides, kind, pair)
 # Symbols is one set of icons for dark and light color themes alike, so it names no kind
-THEMES = (('symbols', 'Symbols', 'src/symbol-icon-theme.json', False, None, None),)
+J = 'src/symbol-icon-theme.json'
+# Symbols has one set of icons; the light theme is the same set with its pale icons darkened
+# (tools/light.py)
+THEMES = (('symbols', 'Symbols', J, False, 'dark', 'symbols-light'),
+          ('symbols-light', 'Symbols (Light)', J, False, 'light', 'symbols'))
 
 SIZE = 64
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -169,6 +176,7 @@ def main(src):
     subprocess.run([svg2png_tool(), str(SIZE)], input=feed, text=True, check=True)
     shutil.copy(os.path.join(src, LICENSE), os.path.join(ROOT, 'LICENSE.txt'))
     print('%d PNGs' % len(jobs))
+    light_icons.run(ROOT)   # darker copies of the icons too pale for a light theme (tools/light.py)
 
 
 if __name__ == '__main__':

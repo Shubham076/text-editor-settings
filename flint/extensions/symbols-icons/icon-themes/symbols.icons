@@ -1,6 +1,8 @@
 # Symbols, ported by tools/port.py; do not edit by hand
 title = Symbols
 fallback = default
+kind = dark
+pair = symbols-light
 [icons]
 file = png/document.png
 folder = png/folder.png

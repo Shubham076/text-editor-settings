@@ -25,6 +25,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import light as light_icons  # noqa: E402
+
 NAME = 'vscode-icons'
 LICENSE = 'LICENSE.txt'
 J = 'dist/src/vsicons-icon-theme.json'
@@ -172,6 +175,7 @@ def main(src):
     subprocess.run([svg2png_tool(), str(SIZE)], input=feed, text=True, check=True)
     shutil.copy(os.path.join(src, LICENSE), os.path.join(ROOT, 'LICENSE.txt'))
     print('%d PNGs' % len(jobs))
+    light_icons.run(ROOT)   # darker copies of the icons too pale for a light theme (tools/light.py)
 
 
 if __name__ == '__main__':
