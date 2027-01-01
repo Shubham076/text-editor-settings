@@ -518,6 +518,11 @@ def build_theme(scheme, name, kind, ui_colors):
         for k in ("red", "green", "yellow", "blue", "magenta", "cyan"):
             for key in (k, "bright_" + k):
                 terminal[key] = darken_to_contrast(terminal[key], bg, ANSI_CONTRAST)
+    # bright black is what a terminal's dim notes are written in (flint's console says "Running
+    # without debugging" in it, a shell its hints): where the scheme's grey reads fainter than the
+    # interface's own dim text, it is that dim text
+    if contrast(terminal["bright_black"], bg) < contrast(ui["muted"], bg):
+        terminal["bright_black"] = ui["muted"]
     terminal["bright_white"] = s.first("CONSOLE_WHITE_OUTPUT.FOREGROUND",
                                        accept=lambda c: c != "#ffffff" or kind == "dark") or fg
 
