@@ -3,13 +3,13 @@
 
 [ui]
 follow_system = false
-theme = ayu-light
+theme = autumn
 dark_theme = calm
 light_theme = vitesse-light
 scale = 1.1
 font_size = 14
 font = /Users/shubham.dogra/Library/Fonts/CascadiaCode.ttf
-file_icons = shubham076/vscode-icons/vscode-icons-light
+file_icons = flint-editor/symbols-icons/symbols-light
 sidebar = true
 sidebar_width = 332
 agents_panel = false
