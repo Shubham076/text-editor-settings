@@ -56,6 +56,10 @@ HOVER_UNDER_ACTIVE = 4.0
 # a light theme's status colors, as text on the page (the set above sat near 3.3 on a
 # soft page, faint for a file name)
 LIGHT_GIT_CONTRAST = 4.0
+# a light theme's warning color, as text on a panel (a note under a row, a count in the status
+# bar): a scheme's warning yellow is drawn to underline code, and as words it sat near 1.9 on a
+# light panel. It keeps the scheme's hue and is darkened to this, which turns a yellow ochre.
+LIGHT_WARNING_CONTRAST = 3.5
 
 
 # ---------------------------------------------------------------- color utils
@@ -491,7 +495,7 @@ def build_theme(scheme, name, kind, ui_colors):
         # white; on dark themes the theme's own panel reads softer when it's legible.
         **({"accent_fg": panel} if kind == "dark" and contrast(accent, panel) >= 4.5 else {}),
         "error": error,
-        "warning": warning,
+        "warning": darken_to_contrast(warning, panel, LIGHT_WARNING_CONTRAST) if kind == "light" else warning,
         "success": success,
         **git,
         # (a search match has to show: a scheme that marks matches with an outline gives a
